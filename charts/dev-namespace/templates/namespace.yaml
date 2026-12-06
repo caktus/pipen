@@ -3,5 +3,5 @@ kind: Namespace
 metadata:
   name: {{ include "dev-namespace.name" . | quote }}
   labels:
-    herdr.dev/owner: {{ .Values.dev | quote }}
+    pipen.dev/owner: {{ .Values.dev | quote }}
     {{- include "dev-namespace.labels" . | nindent 4 }}

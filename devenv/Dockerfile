@@ -1,4 +1,4 @@
-# herdr dev toolchain image — bakes the standard dev toolchain into
+# pipen dev toolchain image — bakes the standard dev toolchain into
 # ubuntu:26.04 so a kata env pod starts ready in seconds instead of a
 # 3-6 min cloud-init-style install path.
 #
@@ -111,14 +111,14 @@ RUN curl -fsSL https://releases.herdr.dev/app/install.sh | sh \
 # and the systemd driver gives every container its own scope under
 # system.slice with a delegable cgroup v2 tree.
 COPY docker-daemon.json /etc/docker/daemon.json
-COPY entrypoint.sh /usr/local/bin/herdr-entrypoint
-COPY herdr-boot /usr/local/bin/herdr-boot
-COPY herdr-env-import /usr/local/bin/herdr-env-import
+COPY entrypoint.sh /usr/local/bin/pipen-entrypoint
+COPY pipen-boot /usr/local/bin/pipen-boot
+COPY pipen-env-import /usr/local/bin/pipen-env-import
 COPY pen-env-import.service /etc/systemd/system/pen-env-import.service
 COPY pen-setup.service /etc/systemd/system/pen-setup.service
 COPY docker.service.d/override.conf /etc/systemd/system/docker.service.d/override.conf
 COPY ssh.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf
-RUN chmod 0755 /usr/local/bin/herdr-entrypoint /usr/local/bin/herdr-boot /usr/local/bin/herdr-env-import \
+RUN chmod 0755 /usr/local/bin/pipen-entrypoint /usr/local/bin/pipen-boot /usr/local/bin/pipen-env-import \
     && ln -sf /dev/null /etc/systemd/system/systemd-modules-load.service \
     # classic daemon sshd (persistent process), not socket-activated:
     # the pen is reached over the L4 service and `pgrep -x sshd` is the
@@ -127,10 +127,10 @@ RUN chmod 0755 /usr/local/bin/herdr-entrypoint /usr/local/bin/herdr-boot /usr/lo
     && systemctl enable ssh.service \
     && systemctl enable pen-setup.service pen-env-import.service
 
-# herdr-boot runs first: it copies the /run/herdr k8s projections to
-# /var/lib/herdr (systemd's boot remounts /run, orphaning the submounts),
+# pipen-boot runs first: it copies the /run/pipen k8s projections to
+# /var/lib/pipen (systemd's boot remounts /run, orphaning the submounts),
 # then execs systemd. The k8s container env (DEV_USER, TAILNET_HOSTNAME)
 # lands on the systemd process; pen-env-import.service copies it into the
 # manager environment (which systemd passes to every service) before the
 # bootstrap runs — so no dev name is ever baked in.
-ENTRYPOINT ["/usr/local/bin/herdr-boot"]
+ENTRYPOINT ["/usr/local/bin/pipen-boot"]

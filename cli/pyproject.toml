@@ -1,7 +1,7 @@
 [project]
 name = "pipen-cli"
 version = "0.1.0"
-description = "Per-developer CLI for herdr kata dev environments (stdlib only)"
+description = "Per-developer CLI for kata dev environments (stdlib only)"
 requires-python = ">=3.10"
 dependencies = []
 

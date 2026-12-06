@@ -22,9 +22,9 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 
 | Name                  | Type   | Description                                                                                                                                                                                                             |
 | --------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev`                 | string | Developer identity. It is the namespace label `herdr.dev/owner` and the prefix the CLI force-adds to every pen name (`<dev>-<env>`). The namespace itself is named `<namespacePrefix><dev>`.                            |
+| `dev`                 | string | Developer identity. It is the namespace label `pipen.dev/owner` and the prefix the CLI force-adds to every pen name (`<dev>-<env>`). The namespace itself is named `<namespacePrefix><dev>`.                            |
 | `namespacePrefix`     | string | Prefix of the namespace name, default `env-` (namespace `env-tobias` for dev `tobias`). The composed name must be RFC 1123 and 63 characters or fewer.                                                                  |
-| `authorizedKeys`      | list   | ssh public keys, written to the `authorized_keys` Secret key of `herdr-dev-<namespace>`.                                                                                                                                |
+| `authorizedKeys`      | list   | ssh public keys, written to the `authorized_keys` Secret key of `pipen-dev-<namespace>`.                                                                                                                                |
 | `operator.namespace`  | string | Namespace of the cluster-wide operator that the chart grants per-namespace write access to (default `pipen`).                                                                                                           |
 | `tailscale.namespace` | string | Namespace where the tailscale-operator L3 ssh proxy runs. The ingress policy allows it to reach env pods on port 22 (default `tailscale`).                                                                              |
 | `egress.cidrAllows`   | list   | Fixed CIDR ranges a dev pod may reach, as strings. For example `100.64.0.0/10`, the tailscale CGNAT.                                                                                                                    |
@@ -33,7 +33,7 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 
 ## Objects
 
-- `Namespace` `<namespacePrefix><dev>` (label `herdr.dev/owner=<dev>`)
+- `Namespace` `<namespacePrefix><dev>` (label `pipen.dev/owner=<dev>`)
 - `ServiceAccount` `deploy`
 - `Role`/`RoleBinding` `deploy`: CRUD and `patch` on `pens.pipen.dev/pens`,
   `get` on
@@ -43,10 +43,10 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 - `Role`/`RoleBinding` `pipen-operator` (in the same namespace): the
   per-namespace writes for the operator's ServiceAccount (Sandbox, Service,
   PVC, and NetworkPolicy management, pens/status update, pod reads,
-  configmap/secret get limited to the `herdr-dev-<namespace>` objects)
+  configmap/secret get limited to the `pipen-dev-<namespace>` objects)
 - `Secret` `deploy-token` (`kubernetes.io/service-account-token`); the token
   controller fills `data.token` after a delay
-- `Secret` `herdr-dev-<namespace>`: the ssh public keys
+- `Secret` `pipen-dev-<namespace>`: the ssh public keys
 - `NetworkPolicy` `default-deny-egress`: denies all egress. It then allows
   the public internet (`0.0.0.0/0` minus the private, CGNAT, loopback and
   link-local ranges), DNS to kube-dns (port 53 tcp+udp), and the egress
@@ -72,17 +72,17 @@ ServiceAccount, creates the pod, Service and PVC for each Pen.
 `namespacePrefix` (default `env-`) goes in front of the namespace name.
 For dev `tobias` the Namespace is `env-tobias`, and all namespaced
 objects live in it. `dev` keeps meaning the developer identity: the
-namespace label `herdr.dev/owner` holds the bare `dev`, and it is
+namespace label `pipen.dev/owner` holds the bare `dev`, and it is
 the prefix the CLI force-adds to every pen name (`<dev>-<env>`).
 
 The naming convention the chart, the operator, and the bootstrap share:
 
 - The Namespace is `<namespacePrefix><dev>`.
 - The ssh-key Secret (this chart) and the dev ConfigMap (your cluster
-  tooling) are both named `herdr-dev-<namespace>`. The operator waits
-  for `herdr-dev-<pen namespace>` before it creates a pen, so both
+  tooling) are both named `pipen-dev-<namespace>`. The operator waits
+  for `pipen-dev-<pen namespace>` before it creates a pen, so both
   objects use the composed namespace name, not the bare `dev`.
-- The pod env `DEV_USER` is the `herdr.dev/owner` label value (the bare
+- The pod env `DEV_USER` is the `pipen.dev/owner` label value (the bare
   `dev`), so the unix user in each env is the dev name, for example
   `tobias`, not the namespace name `env-tobias`.
 
@@ -142,7 +142,7 @@ matches everything, so every env pod reached the whole cluster, and the
 whole cluster reached every env pod. This release deletes the empty rules.
 `policyTypes` alone default-denies, so the policies now block every
 traffic direction that is not on an allow rule. The operator Role narrows
-its configmap and secret `get` to the `herdr-dev-<namespace>` objects.
+its configmap and secret `get` to the `pipen-dev-<namespace>` objects.
 
 The upgrade turns on isolation for the first time. Run these checks
 before the bump:
@@ -236,7 +236,7 @@ upgrade is a plain `helm upgrade`. You do not need to touch any pen.
 ## 0.6.2 docs only
 
 The `DEV_USER` bullet now says the guest unix user is the dev name (the
-`herdr.dev/owner` label value), matching the operator that reads that
+`pipen.dev/owner` label value), matching the operator that reads that
 label. No rendered object changed.
 
 ## 0.7.2 lets the developer manage credential Secrets
@@ -263,3 +263,36 @@ The `NOTES.txt` step 3 now points the admin at the `pipen config`
 command instead of a hand-written config file, and drops the removed
 `tailnet_domain` key. No rendered object changed. The upgrade is a
 plain `helm upgrade`.
+
+## 0.8.0 renames the herdr.dev/owner identifiers to pipen.dev/
+
+Breaking. The leftover `herdr` name is gone from every chart and
+operator surface:
+
+- The namespace labels `herdr.dev/owner` and `herdr.dev/managed` are
+  now `pipen.dev/owner` and `pipen.dev/managed`
+- The ssh-key Secret is `pipen-dev-<namespace>` (was
+  `herdr-dev-<namespace>`). The operator waits for
+  `pipen-dev-<pen namespace>` and reads the `pipen.dev/owner` label
+- The dev image projects its inputs under `/run/pipen/` and the dev
+  home under `~/.pipen/` (it moves a legacy `~/.herdr` / `/home/.herdr`
+  once, so an existing pen keeps its ssh host keys)
+
+Cutover, in this order (the operator image that ships with this chart
+is the first to read the new names; run it together with the chart
+upgrade, per the operator upgrade runbook):
+
+1. Upgrade the `pipen-operator` release to the operator image built
+   with the new names.
+2. Upgrade every `dev-namespace` release to 0.8.0. The upgrade
+   relabels the namespace and renames the ssh-key Secret (same data).
+3. Rename the cluster-tooling ConfigMap in each dev namespace:
+   `kubectl -n env-<dev> rename` is not a thing — get it, change the
+   name, delete the old one, apply the new one. Until both
+   `pipen-dev-<namespace>` objects exist, pens in that namespace show
+   Pending (waiting for ConfigMap / Secret).
+4. Existing pens keep running on their stored pod spec (old image,
+   old mount paths). Recreate each pod to pick up the new spec:
+   `kubectl -n env-<dev> delete pod env-<pen>` (or `pipen down` /
+   `pipen up`). Home data is untouched; the new image migrates the
+   legacy home dirs on first boot.

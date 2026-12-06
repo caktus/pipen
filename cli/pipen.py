@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pipen — per-developer CLI for herdr kata dev environments.
+"""pipen — per-developer CLI for kata dev environments.
 
 Stdlib only. Reads ~/.config/pipen/config.yaml (written by the admin
 bootstrap, see README.md) and talks to the cluster API at api_base
@@ -491,7 +491,7 @@ def cmd_ls(args, cfg, api) -> int:
         die(f"cannot list pens: HTTP {status} {body}")
     items = body.get("items", [])
     if not items:
-        print("(no herdr envs)")
+        print("(no envs)")
         return 0
     print(f"{'ENV':<24} {'PHASE':<10} {'TTL':<10} {'NODE':<16} HOSTNAME")
     current_time = now()

@@ -70,7 +70,7 @@ func ownedNS(t *testing.T, name string) *corev1.Namespace {
 	return &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   name,
-			Labels: map[string]string{"herdr.dev/owner": name},
+			Labels: map[string]string{"pipen.dev/owner": name},
 		},
 	}
 }
@@ -102,11 +102,11 @@ func getPen(t *testing.T, c client.Client) *v1alpha1.Pen {
 
 func devObjects(ns string) []client.Object {
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "herdr-dev-" + ns, Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: "pipen-dev-" + ns, Namespace: ns},
 		Data:       map[string]string{"models.json": "{}", "settings.json": "{}", "litellm_key": "sk-1"},
 	}
 	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "herdr-dev-" + ns, Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: "pipen-dev-" + ns, Namespace: ns},
 		Data:       map[string][]byte{"authorized_keys": []byte("ssh-ed25519 AAAA")},
 	}
 	return []client.Object{cm, sec}
@@ -179,7 +179,7 @@ func TestUnprovisionedNamespaceFails(t *testing.T) {
 	}
 }
 
-// A present-but-empty herdr.dev/owner label is not provisioned: the guest
+// A present-but-empty pipen.dev/owner label is not provisioned: the guest
 // user would be empty and the entrypoint would crash on ${DEV_USER:?}, so
 // the pen fails and no pod is created.
 func TestEmptyOwnerLabelFails(t *testing.T) {
@@ -192,8 +192,8 @@ func TestEmptyOwnerLabelFails(t *testing.T) {
 	if p.Status.Phase != v1alpha1.PhaseFailed {
 		t.Errorf("phase = %q, want Failed", p.Status.Phase)
 	}
-	if !strings.Contains(p.Status.Message, "empty herdr.dev/owner label") {
-		t.Errorf("message = %q, want 'empty herdr.dev/owner label'", p.Status.Message)
+	if !strings.Contains(p.Status.Message, "empty pipen.dev/owner label") {
+		t.Errorf("message = %q, want 'empty pipen.dev/owner label'", p.Status.Message)
 	}
 	if res.RequeueAfter != 0 {
 		t.Errorf("RequeueAfter = %v, want 0 (permanent failure)", res.RequeueAfter)
@@ -205,7 +205,7 @@ func TestEmptyOwnerLabelFails(t *testing.T) {
 
 func TestMissingDevConfigMapPends(t *testing.T) {
 	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "herdr-dev-" + devNS, Namespace: devNS},
+		ObjectMeta: metav1.ObjectMeta{Name: "pipen-dev-" + devNS, Namespace: devNS},
 	}
 	c := newClient(t, ownedNS(t, devNS), newPen(), sec)
 	res := reconcileOnce(t, c)
@@ -220,7 +220,7 @@ func TestMissingDevConfigMapPends(t *testing.T) {
 
 func TestMissingDevSecretPends(t *testing.T) {
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "herdr-dev-" + devNS, Namespace: devNS},
+		ObjectMeta: metav1.ObjectMeta{Name: "pipen-dev-" + devNS, Namespace: devNS},
 	}
 	c := newClient(t, ownedNS(t, devNS), newPen(), cm)
 	res := reconcileOnce(t, c)
@@ -249,8 +249,8 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	if pvc.Spec.Resources.Requests.Storage().String() != "10Gi" {
 		t.Errorf("pvc size = %s, want 10Gi", pvc.Spec.Resources.Requests.Storage())
 	}
-	if pvc.Labels["herdr.dev/env"] != penName {
-		t.Errorf("pvc label herdr.dev/env = %q, want %s", pvc.Labels["herdr.dev/env"], penName)
+	if pvc.Labels["pipen.dev/env"] != penName {
+		t.Errorf("pvc label pipen.dev/env = %q, want %s", pvc.Labels["pipen.dev/env"], penName)
 	}
 
 	svc := &corev1.Service{}
@@ -266,8 +266,8 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	if svc.Spec.Ports[0].Port != 22 || svc.Spec.Ports[0].Name != "ssh" {
 		t.Errorf("service port = %+v, want ssh/22", svc.Spec.Ports[0])
 	}
-	if svc.Spec.Selector["herdr.dev/env"] != penName {
-		t.Errorf("service selector = %v, want herdr.dev/env=%s", svc.Spec.Selector, penName)
+	if svc.Spec.Selector["pipen.dev/env"] != penName {
+		t.Errorf("service selector = %v, want pipen.dev/env=%s", svc.Spec.Selector, penName)
 	}
 	if svc.Annotations["tailscale.com/expose"] != "true" {
 		t.Errorf("service annotations = %v, want tailscale.com/expose=true", svc.Annotations)
@@ -318,7 +318,7 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	for _, m := range ctr.VolumeMounts {
 		mounts[m.Name] = m.MountPath
 	}
-	if mounts["home"] != "/home" || mounts["dev-secret"] != "/run/herdr/secret" || mounts["dev-config"] != "/run/herdr/config" {
+	if mounts["home"] != "/home" || mounts["dev-secret"] != "/run/pipen/secret" || mounts["dev-config"] != "/run/pipen/config" {
 		t.Errorf("volumeMounts = %v", mounts)
 	}
 	vols := map[string]bool{}
@@ -331,8 +331,8 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	if len(sandbox.OwnerReferences) != 1 || sandbox.OwnerReferences[0].Kind != "Pen" {
 		t.Errorf("sandbox ownerRefs = %+v, want one Pen ownerRef", sandbox.OwnerReferences)
 	}
-	if sandbox.Labels["herdr.dev/env"] != penName {
-		t.Errorf("sandbox label herdr.dev/env = %q", sandbox.Labels["herdr.dev/env"])
+	if sandbox.Labels["pipen.dev/env"] != penName {
+		t.Errorf("sandbox label pipen.dev/env = %q", sandbox.Labels["pipen.dev/env"])
 	}
 
 	p := getPen(t, c)
@@ -515,7 +515,7 @@ func TestReconcileIPFallback(t *testing.T) {
 
 // The dev-namespace chart names the namespace <namespacePrefix><dev>
 // (default "env-<dev>"). The operator derives every object name from the
-// Pen's namespace; the herdr.dev/owner label keeps the bare dev identity.
+// Pen's namespace; the pipen.dev/owner label keeps the bare dev identity.
 func TestReconcilePrefixedNamespace(t *testing.T) {
 	ns := "env-" + devNS
 	owned := ownedNS(t, ns)
@@ -559,11 +559,11 @@ func TestReconcilePrefixedNamespace(t *testing.T) {
 			cmVol = v.ConfigMap.Name
 		}
 	}
-	if secVol != "herdr-dev-"+ns {
-		t.Errorf("dev-secret volume = %q, want herdr-dev-%s", secVol, ns)
+	if secVol != "pipen-dev-"+ns {
+		t.Errorf("dev-secret volume = %q, want pipen-dev-%s", secVol, ns)
 	}
-	if cmVol != "herdr-dev-"+ns {
-		t.Errorf("dev-config volume = %q, want herdr-dev-%s", cmVol, ns)
+	if cmVol != "pipen-dev-"+ns {
+		t.Errorf("dev-config volume = %q, want pipen-dev-%s", cmVol, ns)
 	}
 
 	p := &v1alpha1.Pen{}
@@ -2015,14 +2015,14 @@ func sandboxWithCredentials(ttl string, shutdownTime *metav1.Time, secret string
 		},
 	})
 	sb.Spec.PodTemplate.Spec.Containers[0].VolumeMounts = append(sb.Spec.PodTemplate.Spec.Containers[0].VolumeMounts, corev1.VolumeMount{
-		Name: "dev-credentials", MountPath: "/run/herdr/credentials", ReadOnly: true,
+		Name: "dev-credentials", MountPath: "/run/pipen/credentials", ReadOnly: true,
 	})
 	return sb
 }
 
 // A new pen with the credentials annotation gets a dev-credentials
 // Secret volume (all keys, optional, no item list) and a read-only mount
-// at /run/herdr/credentials. A pen without the annotation gets neither.
+// at /run/pipen/credentials. A pen without the annotation gets neither.
 func TestCredentialsAnnotationOnNewSandbox(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -2066,8 +2066,8 @@ func TestCredentialsAnnotationOnNewSandbox(t *testing.T) {
 			if m == nil {
 				t.Fatalf("dev-credentials mount = %+v, want one", m)
 			}
-			if m.MountPath != "/run/herdr/credentials" {
-				t.Errorf("mountPath = %q, want /run/herdr/credentials", m.MountPath)
+			if m.MountPath != "/run/pipen/credentials" {
+				t.Errorf("mountPath = %q, want /run/pipen/credentials", m.MountPath)
 			}
 			if !m.ReadOnly {
 				t.Error("readOnly = false, want true")
@@ -2118,8 +2118,8 @@ func TestCredentialsAnnotationConvergesStoredTemplate(t *testing.T) {
 				if v == nil || v.Secret == nil || v.Secret.SecretName != tc.want {
 					t.Errorf("dev-credentials volume = %+v, want Secret %q", v, tc.want)
 				}
-				if m == nil || m.MountPath != "/run/herdr/credentials" || !m.ReadOnly {
-					t.Errorf("dev-credentials mount = %+v, want read-only at /run/herdr/credentials", m)
+				if m == nil || m.MountPath != "/run/pipen/credentials" || !m.ReadOnly {
+					t.Errorf("dev-credentials mount = %+v, want read-only at /run/pipen/credentials", m)
 				}
 			}
 			if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
@@ -2167,7 +2167,7 @@ func TestCredentialsSuspendCycleFlipsToRunning(t *testing.T) {
 		Name:      "env",
 		Resources: containerResources("4", "8Gi"),
 		VolumeMounts: []corev1.VolumeMount{{
-			Name: "dev-credentials", MountPath: "/run/herdr/credentials", ReadOnly: true,
+			Name: "dev-credentials", MountPath: "/run/pipen/credentials", ReadOnly: true,
 		}},
 	}}
 	optional := true
@@ -2217,8 +2217,8 @@ func TestCredentialsPausedPenGetsTemplateWithoutModeChange(t *testing.T) {
 		t.Errorf("dev-credentials volume = %+v, want Secret model-keys", v)
 	}
 	m := storedCredentialsMount(got)
-	if m == nil || m.MountPath != "/run/herdr/credentials" || !m.ReadOnly {
-		t.Errorf("dev-credentials mount = %+v, want read-only at /run/herdr/credentials", m)
+	if m == nil || m.MountPath != "/run/pipen/credentials" || !m.ReadOnly {
+		t.Errorf("dev-credentials mount = %+v, want read-only at /run/pipen/credentials", m)
 	}
 	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
 		t.Errorf("operatingMode = %q, want Suspended (no mode change for a paused pen)", got.Spec.OperatingMode)
@@ -2257,8 +2257,8 @@ func TestCredentialsAndResourcesDivergeInOneReconcile(t *testing.T) {
 		t.Errorf("dev-credentials volume = %+v, want Secret model-keys", v)
 	}
 	m := storedCredentialsMount(got)
-	if m == nil || m.MountPath != "/run/herdr/credentials" || !m.ReadOnly {
-		t.Errorf("dev-credentials mount = %+v, want read-only at /run/herdr/credentials", m)
+	if m == nil || m.MountPath != "/run/pipen/credentials" || !m.ReadOnly {
+		t.Errorf("dev-credentials mount = %+v, want read-only at /run/pipen/credentials", m)
 	}
 	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
 		t.Errorf("operatingMode = %q, want Suspended (one suspend cycle)", got.Spec.OperatingMode)

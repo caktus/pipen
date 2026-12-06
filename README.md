@@ -83,13 +83,13 @@ docker.io direnv npm unzip`, uv, fnm, Node 24, and
 ## Developers
 
 An admin bootstraps you once (see Admins) and gives you the
-`.herdr-<you>.yaml` file.
+`.pipen-<you>.yaml` file.
 
 1. Install the file:
 
    ```sh
    mkdir -p ~/.config/pipen
-   cp .herdr-<you>.yaml ~/.config/pipen/config.yaml   # 0600
+   cp .pipen-<you>.yaml ~/.config/pipen/config.yaml   # 0600
    ```
 
 2. Install the CLI. It installs straight from GitHub, no checkout needed:
@@ -395,7 +395,7 @@ helm install <dev> charts/dev-namespace \
   --set 'authorizedKeys[1]=<ssh public key 2>'
 ```
 
-This creates, in namespace `<namespacePrefix><dev>` (default `env-<dev>`; the label `herdr.dev/owner` holds the bare `dev`):
+This creates, in namespace `<namespacePrefix><dev>` (default `env-<dev>`; the label `pipen.dev/owner` holds the bare `dev`):
 
 - ServiceAccount `deploy` and a namespace-scoped Role/RoleBinding. The role
   covers the pens CRD (`pens`, `pens/status`), `get` on `pods`, `get`
@@ -409,7 +409,7 @@ This creates, in namespace `<namespacePrefix><dev>` (default `env-<dev>`; the la
   pod. The admin-only data wipe stays with the admin. Nothing is cluster-wide, and
   nothing reaches other namespaces
 - The explicit ServiceAccount token Secret `deploy-token`
-- The Secret `herdr-dev-<namespace>` (the ssh keys. Under the default prefix that is `herdr-dev-env-<dev>`)
+- The Secret `pipen-dev-<namespace>` (the ssh keys. Under the default prefix that is `pipen-dev-env-<dev>`)
 
 The dev chart grants the operator ServiceAccount (namespace `pipen`) the
 per-namespace writes. Install the operator first (step 2); until it exists
@@ -421,7 +421,7 @@ sure that it is filled before you read it.
 
 ### 4. Create the dev ConfigMap
 
-The ConfigMap `herdr-dev-<namespace>` (namespace `env-<dev>` under the default prefix) holds the runtime
+The ConfigMap `pipen-dev-<namespace>` (namespace `env-<dev>` under the default prefix) holds the runtime
 configuration that the operator projects into each pen. The ConfigMap must
 exist even when empty: the operator waits for the object before it creates
 a pen. Every entry is
@@ -466,7 +466,7 @@ token.
 
 3. The operator restarts the pen once to add the volume. After the
    restart, every non-empty key in the Secret lands in the pen at
-   `~/.herdr/credentials/<key>`, mode 0600, in a 0700 directory.
+   `~/.pipen/credentials/<key>`, mode 0600, in a 0700 directory.
 
 4. To rotate a credential, change the Secret and then recreate the pod:
    `pipen pause <pen>` and `pipen resume <pen>`. The pause keeps the
@@ -478,7 +478,7 @@ files. The ConfigMap path is unchanged for non-sensitive values.
 
 ### 5. Hand the CLI configuration to the developer
 
-Read the token. Then generate `.herdr-<dev>.yaml` with the CLI (the
+Read the token. Then generate `.pipen-<dev>.yaml` with the CLI (the
 installed CLI, or the bare script from a checkout). Run the command
 once per developer:
 
@@ -487,7 +487,7 @@ kubectl -n env-<dev> get secret deploy-token -o jsonpath='{.data.token}' | base6
 ```
 
 ```sh
-pipen config --out .herdr-<dev>.yaml \
+pipen config --out .pipen-<dev>.yaml \
   --api-base https://<cluster-api-host>:<port> \
   --namespace env-<dev> \
   --dev-user <dev> \
@@ -501,7 +501,7 @@ The command refuses to overwrite an existing file. The file carries
 the token, so set its mode before you hand it over. Never commit it:
 
 ```sh
-chmod 600 .herdr-<dev>.yaml
+chmod 600 .pipen-<dev>.yaml
 ```
 
 The file records `cli_version`, the version of the CLI that wrote it.
@@ -509,7 +509,7 @@ The optional `--image`, `--operator-version` and `--chart-version`
 flags add their keys. An example with all three:
 
 ```sh
-pipen config --out .herdr-<dev>.yaml \
+pipen config --out .pipen-<dev>.yaml \
   --api-base https://<cluster-api-host>:<port> \
   --namespace env-<dev> \
   --dev-user <dev> \
@@ -537,7 +537,7 @@ to tell which toolchain made a pen.
 1. If the cluster uses the litellm proxy, revoke the developer's key (litellm console or `/key/delete`)
 2. Run `helm uninstall <dev>` (removes the chart's namespace, RBAC, and
    secrets)
-3. Delete `.herdr-<dev>.yaml`
+3. Delete `.pipen-<dev>.yaml`
 4. The home PVCs (and their data) go with the namespace when you delete it.
    Run `kubectl delete ns env-<dev>`. This deletes the home data. Any
    `~/.litellm_key` file left on a pen home goes with it. The key is inert

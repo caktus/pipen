@@ -44,13 +44,13 @@ jobs:
           # upstream content (apt, npm, and herdr all track latest), not a
           # cached layer from an older run
           docker buildx build --no-cache --load \
-            -t pipen-herdr-dev:candidate devenv/
+            -t pipen-dev:candidate devenv/
 
       - name: Build the tag from the date and the pi-dev version
         run: |
           # the version comes from the built image, so the tag always names
           # the pi-dev that the image actually carries
-          version=$(docker run --rm --entrypoint pi pipen-herdr-dev:candidate --version \
+          version=$(docker run --rm --entrypoint pi pipen-dev:candidate --version \
             | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)
           if [ -z "$version" ]; then
             echo "could not read the pi version from the image" >&2
@@ -61,7 +61,7 @@ jobs:
 
       - name: Compare layer digests against the current latest
         run: |
-          new=$(docker inspect --format '{{join .RootFS.Layers "\n"}}' pipen-herdr-dev:candidate)
+          new=$(docker inspect --format '{{join .RootFS.Layers "\n"}}' pipen-dev:candidate)
           if docker pull -q "${IMAGE}:latest"; then
             cur=$(docker inspect --format '{{join .RootFS.Layers "\n"}}' "${IMAGE}:latest")
           else
@@ -88,8 +88,8 @@ jobs:
       - name: Push the date tag and latest
         if: env.changed == 'true'
         run: |
-          docker tag pipen-herdr-dev:candidate "${IMAGE}:${tag}"
-          docker tag pipen-herdr-dev:candidate "${IMAGE}:latest"
+          docker tag pipen-dev:candidate "${IMAGE}:${tag}"
+          docker tag pipen-dev:candidate "${IMAGE}:latest"
           docker push "${IMAGE}:${tag}"
           docker push "${IMAGE}:latest"
 

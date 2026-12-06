@@ -1,5 +1,5 @@
 # Developer name: the developer identity the admins have granted an
-# environment for. It is the namespace label herdr.dev/owner and the
+# environment for. It is the namespace label pipen.dev/owner and the
 # prefix the CLI force-adds to every pen name (<dev>-<env>).
 # The namespace itself is named <namespacePrefix><dev>.
 dev: ""
@@ -11,7 +11,7 @@ dev: ""
 namespacePrefix: env-
 
 # OpenSSH public keys authorized on each env's key-only sshd. Rendered into
-# Secret herdr-dev-<namespace> (key authorized_keys), which the operator's
+# Secret pipen-dev-<namespace> (key authorized_keys), which the operator's
 # pod template projects into every pen.
 authorizedKeys: []
 
