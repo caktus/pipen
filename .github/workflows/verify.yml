@@ -808,9 +808,20 @@ jobs:
           mem=$(kubectl -n env-ci get pod env-ci-smoke \
             -o jsonpath='{.spec.containers[0].resources.requests.memory}')
           [ "$mem" = "256Mi" ] || { echo "pod memory = $mem, want 256Mi" >&2; exit 1; }
+          # the apiserver serializes the recognized resource under its
+          # short name, like the cpu and memory reads above
           ephem=$(kubectl -n env-ci get pod env-ci-smoke \
-            -o json | python3 -c 'import sys, json; print(json.load(sys.stdin)["spec"]["containers"][0]["resources"]["limits"]["kubernetes.io/ephemeral-storage"])')
-          [ "$ephem" = "1Gi" ] || { echo "pod ephemeral-storage = $ephem, want 1Gi" >&2; exit 1; }
+            -o json | python3 -c 'import sys, json; print(json.load(sys.stdin)["spec"]["containers"][0]["resources"]["limits"].get("ephemeral-storage", "absent"))')
+          if [ "$ephem" != "1Gi" ]; then
+            # Localize where the limit was lost: pod spec, the stored
+            # sandbox template, the operator config, and the operator image
+            echo "pod resources: $(kubectl -n env-ci get pod env-ci-smoke -o jsonpath='{.spec.containers[0].resources}')"
+            echo "sandbox template resources: $(kubectl -n env-ci get sandbox env-ci-smoke -o jsonpath='{.spec.podTemplate.spec.containers[0].resources}')"
+            echo "operator config: $(kubectl -n pipen get cm pipen-operator-config -o jsonpath='{.data}')"
+            echo "operator image: $(kubectl -n pipen get deploy pipen-operator -o jsonpath='{.spec.template.spec.containers[0].image}')"
+            echo "pod ephemeral-storage = $ephem, want 1Gi" >&2
+            exit 1
+          fi
       - name: The pen is Ready again after the resize
         run: |
           phase=""
