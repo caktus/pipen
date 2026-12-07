@@ -14,6 +14,14 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gh-token-broker
+      annotations:
+        # Rolls the pod when the rendered broker config changes. The hash is
+        # over the same data in the gh-token-broker-config ConfigMap, so an
+        # unrelated values change leaves the hash untouched.
+        checksum/config: {{ include "gh-token-broker.config" . | sha256sum | quote }}
+{{- with .Values.podAnnotations }}
+{{ toYaml . | indent 8 }}
+{{- end }}
     spec:
       serviceAccountName: gh-token-broker
       containers:

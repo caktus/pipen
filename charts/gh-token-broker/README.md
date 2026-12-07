@@ -80,21 +80,47 @@ helm test broker -n broker
 
 ## Values
 
-| Name                       | Type   | Description                                                                                |
-| -------------------------- | ------ | ------------------------------------------------------------------------------------------ |
-| `image`                    | string | Broker image (full reference). The upstream publishes no image; stage one and pin it.      |
-| `imagePullPolicy`          | string | Pod image pull policy.                                                                     |
-| `namespace`                | string | Namespace the broker runs in.                                                              |
-| `githubApp.appId`          | int    | Numeric GitHub App id.                                                                     |
-| `githubApp.existingSecret` | string | Secret holding the App private key (create it before installing).                          |
-| `githubApp.secretKey`      | string | Key inside that Secret with the PEM key.                                                   |
-| `clusterCA`                | string | Cluster CA (PEM text) the broker uses to trust the API server. Required.                   |
-| `server.bind`              | string | Broker listen address. Must match the Service port (8080).                                 |
-| `server.issuer`            | string | Stable URL identifying this broker in its OAuth metadata.                                  |
-| `oidc.clockSkewSeconds`    | int    | Clock skew allowed on token time checks.                                                   |
-| `oidc.issuers`             | list   | Broker issuer entries, passed through to the config (see the broker's config.schema.json). |
-| `policies`                 | list   | CEL policies, passed through to the config.                                                |
-| `resources`                | object | Pod cpu/memory request and limit.                                                          |
+| Name                       | Type   | Description                                                                                          |
+| -------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `image`                    | string | Broker image (full reference). The upstream publishes no image; stage one and pin it.                |
+| `imagePullPolicy`          | string | Pod image pull policy.                                                                               |
+| `namespace`                | string | Namespace the broker runs in.                                                                        |
+| `githubApp.appId`          | int    | Numeric GitHub App id.                                                                               |
+| `githubApp.existingSecret` | string | Secret holding the App private key (create it before installing).                                    |
+| `githubApp.secretKey`      | string | Key inside that Secret with the PEM key.                                                             |
+| `clusterCA`                | string | Cluster CA (PEM text) the broker uses to trust the API server. Required.                             |
+| `server.bind`              | string | Broker listen address. Must match the Service port (8080).                                           |
+| `server.issuer`            | string | Stable URL identifying this broker in its OAuth metadata.                                            |
+| `oidc.clockSkewSeconds`    | int    | Clock skew allowed on token time checks.                                                             |
+| `oidc.issuers`             | list   | Broker issuer entries, passed through to the config (see the broker's config.schema.json).           |
+| `policies`                 | list   | CEL policies, passed through to the config.                                                          |
+| `resources`                | object | Pod cpu/memory request and limit.                                                                    |
+| `podAnnotations`           | map    | Extra annotations for the broker pod. Bump one after rotating the App-key Secret to force a rollout. |
+
+## Rolling the broker pod
+
+The broker reads its config and the mounted App key only at startup. A
+`checksum/config` annotation on the pod template holds a hash over the
+rendered config (the `gh-token-broker-config` ConfigMap), so a `helm upgrade`
+that changes any config value (a policy, the app id, the issuer, ...) rolls
+the Deployment to a new pod with no manual restart. A values change that
+leaves the config untouched (for example `resources` or `imagePullPolicy`)
+leaves the hash untouched. A rollout from such a values change is the
+ordinary pod-template spec change, not the checksum.
+
+The App key lives in an external Secret the chart mounts, so a config hash
+never sees it. To force a rollout when you rotate that Secret, bump a value
+under `podAnnotations` and `helm upgrade` again, for example:
+
+```sh
+helm upgrade broker charts/gh-token-broker -n broker \
+  --set-file clusterCA=<path to the cluster CA pem> \
+  --set "podAnnotations.gh-token-broker/app-key=<rotation date or note>"
+```
+
+Note the precedence: `podAnnotations` is rendered after the computed
+`checksum/config`, so a `checksum/config` key you supply under it overrides
+the hash and disables the config roll.
 
 ## Exchanging a token
 
