@@ -77,3 +77,13 @@ resources:
   limits:
     cpu: 200m
     memory: 256Mi
+
+# Extra annotations to add to the broker pod. Use it to force a rollout that
+# the config checksum cannot see, e.g. after rotating the external App-key
+# Secret (the App key is mounted, not rendered by this chart): bump the
+# value and helm upgrade. Rendered after the computed checksum/config, so a
+# checksum/config key here overrides the hash and disables the config roll.
+# Example:
+#   podAnnotations:
+#     gh-token-broker/app-key: "2026-01-01"
+podAnnotations: {}
