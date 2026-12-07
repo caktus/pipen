@@ -1,4 +1,4 @@
-# CI for pipen: the full pre-commit hook suite, both charts (helm lint +
+# CI for pipen: the full pre-commit hook suite, the three charts (helm lint +
 # template render + client-side parse), the pipen CLI (lockfile check +
 # smoke), a kind e2e run that installs both charts and drives a pen through
 # its lifecycle, and a full image build of devenv/ so a broken toolchain
@@ -106,6 +106,20 @@ jobs:
           assert "pens.pens.pipen.dev" in crds, "pen CRD missing from the render"
           assert "sandboxes.agents.x-k8s.io" in crds, "agent-sandbox CRD missing from the render"
           print(f"{len(docs)} manifests OK: " + ", ".join(kinds))
+          '
+      - name: Lint the gh-token-broker chart
+        run: helm lint charts/gh-token-broker --set clusterCA=ci-checker-ca
+      - name: Template the gh-token-broker chart and parse the rendered manifests
+        run: |
+          # clusterCA is required (templates/ca-secret.yaml fails without
+          # it), so the render carries a fake PEM stand-in
+          helm template ci-checker charts/gh-token-broker \
+            --set clusterCA=ci-checker-ca \
+            | python3 -c '
+          import sys, yaml
+          docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+          assert len(docs) == 8, f"expected 8 manifests, got {len(docs)}"
+          print(f"{len(docs)} manifests OK: " + ", ".join(d["kind"] for d in docs))
           '
 
   cli:
