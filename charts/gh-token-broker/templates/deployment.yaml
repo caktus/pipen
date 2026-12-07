@@ -19,6 +19,11 @@ spec:
         # over the same data in the gh-token-broker-config ConfigMap, so an
         # unrelated values change leaves the hash untouched.
         checksum/config: {{ include "gh-token-broker.config" . | sha256sum | quote }}
+        # The CA is in the clusterCA Secret, not in the rendered config, so
+        # it gets its own checksum. Go reads SSL_CERT_FILE only at process
+        # start, so a rotated CA must roll the pod before it can trust the
+        # new bundle.
+        checksum/ca: {{ .Values.clusterCA | sha256sum | quote }}
 {{- with .Values.podAnnotations }}
 {{ toYaml . | indent 8 }}
 {{- end }}
