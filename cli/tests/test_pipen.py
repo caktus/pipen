@@ -135,6 +135,7 @@ class PenSpecTest(unittest.TestCase):
                 "homeSize": "20Gi",
                 "cpu": "8",
                 "memory": "16Gi",
+                "ephemeralStorage": "20Gi",
             },
         )
 
@@ -229,6 +230,8 @@ class UpOptionsTest(unittest.TestCase):
                 "8",
                 "--memory",
                 "16Gi",
+                "--ephemeral-storage",
+                "5Gi",
                 "--ttl",
                 "8h",
                 "--egress",
@@ -252,6 +255,7 @@ class UpOptionsTest(unittest.TestCase):
                     "homeSize": "20Gi",
                     "cpu": "8",
                     "memory": "16Gi",
+                    "ephemeralStorage": "5Gi",
                     "ttl": "8h",
                     "egress": True,
                 },

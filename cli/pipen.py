@@ -10,7 +10,7 @@ and tailnet Service up, reporting the result on Pen status. The dev
 token can no longer create raw (privileged) pods.
 
 Verbs:
-  up <name>    Create a Pen (spec: image/homeSize/cpu/memory/ttl/egress)
+  up <name>    Create a Pen (spec: image/homeSize/cpu/memory/ephemeralStorage/ttl/egress)
                and wait for status ready; print the ssh line from the
                operator-assigned tailnet hostname. The default image
                is the operator's config default; pin one with --image.
@@ -200,10 +200,21 @@ def home_size_bytes(value: str):
 
 
 def pen_spec(
-    image: str, size: str, cpu: str, memory: str, ttl: str = "", egress: bool = False
+    image: str,
+    size: str,
+    cpu: str,
+    memory: str,
+    ephemeral_storage: str = "20Gi",
+    ttl: str = "",
+    egress: bool = False,
 ) -> dict:
     """Pen spec body; an empty image leaves the operator's default."""
-    spec = {"homeSize": size, "cpu": cpu, "memory": memory}
+    spec = {
+        "homeSize": size,
+        "cpu": cpu,
+        "memory": memory,
+        "ephemeralStorage": ephemeral_storage,
+    }
     if image:
         spec["image"] = image
     if ttl:
@@ -316,7 +327,13 @@ def cmd_up(args, cfg, api) -> int:
             env,
             ns,
             pen_spec(
-                args.image, args.size, args.cpu, args.memory, args.ttl, args.egress
+                args.image,
+                args.size,
+                args.cpu,
+                args.memory,
+                args.ephemeral_storage,
+                args.ttl,
+                args.egress,
             ),
         ),
     )
@@ -570,6 +587,11 @@ def main() -> int:
     p_up.add_argument("--cpu", default="4", help="cpu request/limit (default: 4)")
     p_up.add_argument(
         "--memory", default="8Gi", help="memory request/limit (default: 8Gi)"
+    )
+    p_up.add_argument(
+        "--ephemeral-storage",
+        default="20Gi",
+        help="ephemeral-storage request/limit (default: 20Gi)",
     )
     p_up.add_argument(
         "--timeout",

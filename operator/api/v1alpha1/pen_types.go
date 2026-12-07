@@ -38,6 +38,10 @@ type PenSpec struct {
 	// Memory is the pod memory request and limit (default 8Gi).
 	// +optional
 	Memory string `json:"memory,omitempty"`
+	// EphemeralStorage is the pod ephemeral-storage request and limit
+	// (default 20Gi).
+	// +optional
+	EphemeralStorage string `json:"ephemeralStorage,omitempty"`
 	// Paused stops the pen's compute while keeping PVC and Service.
 	// +optional
 	Paused bool `json:"paused,omitempty"`

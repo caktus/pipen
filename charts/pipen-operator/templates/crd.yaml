@@ -60,6 +60,11 @@ spec:
                     Egress enables a NetworkPolicy that restricts egress to approved
                     destinations.
                   type: boolean
+                ephemeralStorage:
+                  description: |-
+                    EphemeralStorage is the pod ephemeral-storage request and limit
+                    (default 20Gi).
+                  type: string
                 homeSize:
                   description:
                     HomeSize is the size of the mirrored home PVC (default

@@ -120,6 +120,7 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 	homeSize := orDefault(pen.Spec.HomeSize, cfg.HomeSize)
 	cpu := orDefault(pen.Spec.CPU, cfg.CPU)
 	memory := orDefault(pen.Spec.Memory, cfg.Memory)
+	ephemeral := orDefault(pen.Spec.EphemeralStorage, cfg.EphemeralStorage)
 	homeQty, err := resource.ParseQuantity(homeSize)
 	if err != nil {
 		return r.fail(ctx, pen, fmt.Sprintf("invalid homeSize %q: %v", homeSize, err))
@@ -132,6 +133,10 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 	if err != nil {
 		return r.fail(ctx, pen, fmt.Sprintf("invalid memory %q: %v", memory, err))
 	}
+	ephemQty, err := resource.ParseQuantity(ephemeral)
+	if err != nil {
+		return r.fail(ctx, pen, fmt.Sprintf("invalid ephemeralStorage %q: %v", ephemeral, err))
+	}
 
 	growing, err := r.ensurePVC(ctx, pen, homeQty, cfg)
 	if err != nil {
@@ -141,8 +146,9 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.fail(ctx, pen, err.Error())
 	}
 	res := corev1.ResourceList{
-		corev1.ResourceCPU:    cpuQty,
-		corev1.ResourceMemory: memQty,
+		corev1.ResourceCPU:              cpuQty,
+		corev1.ResourceMemory:           memQty,
+		corev1.ResourceEphemeralStorage: ephemQty,
 	}
 	if err := r.ensureSandbox(ctx, pen, image, devUser, res, cfg); err != nil {
 		return r.fail(ctx, pen, err.Error())
@@ -863,17 +869,31 @@ func podTerminated(sandbox *v1beta1.Sandbox) bool {
 	return false
 }
 
-// resourcesDiverge reports whether the stored env container cpu or
-// memory differs from the desired value for a field the pen sets
-// explicitly. An empty spec field follows the config default at create
-// time only; later config changes do not move an existing pen.
+// resourcesDiverge reports whether the stored env container cpu or memory
+// differs from the desired value for a field the pen sets explicitly. An
+// empty spec field follows the config default at create time only; later
+// config changes do not move an existing pen. Ephemeral-storage always
+// diverges when the stored value is absent or differs, so a changed
+// operator default converges every pen.
 func resourcesDiverge(stored corev1.ResourceRequirements, desired corev1.ResourceList, cpu, memory string) bool {
 	if cpu != "" && (stored.Requests.Cpu().Cmp(*desired.Cpu()) != 0 ||
 		stored.Limits.Cpu().Cmp(*desired.Cpu()) != 0) {
 		return true
 	}
-	return memory != "" && (stored.Requests.Memory().Cmp(*desired.Memory()) != 0 ||
-		stored.Limits.Memory().Cmp(*desired.Memory()) != 0)
+	if memory != "" && (stored.Requests.Memory().Cmp(*desired.Memory()) != 0 ||
+		stored.Limits.Memory().Cmp(*desired.Memory()) != 0) {
+		return true
+	}
+	// An absent stored entry diverges too, so a pre-feature sandbox and a
+	// changed operator default both converge. A present zero limit is a
+	// divergence only against a nonzero default.
+	for _, list := range []corev1.ResourceList{stored.Requests, stored.Limits} {
+		storedQty, ok := list[corev1.ResourceEphemeralStorage]
+		if !ok || storedQty.Cmp(desired[corev1.ResourceEphemeralStorage]) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // newLifecycle returns a retained Sandbox shutdown time for a nonempty TTL.

@@ -23,6 +23,8 @@ config:
   cpu: "4"
   # Pod memory request/limit.
   memory: "8Gi"
+  # Pod ephemeral-storage request/limit.
+  ephemeralStorage: "20Gi"
   # Node selector: the only nodes that can attach the home volume. Empty
   # (default): pens can attach the home PVC to any node.
   nodeSelector: {}

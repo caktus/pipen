@@ -23,6 +23,9 @@ type Config struct {
 	CPU string
 	// Memory is the default pod memory request and limit.
 	Memory string
+	// EphemeralStorage is the default pod ephemeral-storage request and
+	// limit.
+	EphemeralStorage string
 	// NodeSelector pins pods to nodes that can serve the volume.
 	NodeSelector map[string]string
 	// StorageClass is the home PVC storage class.
@@ -53,6 +56,7 @@ func FromData(data map[string]string) (Config, error) {
 		HomeSize:           "10Gi",
 		CPU:                "4",
 		Memory:             "8Gi",
+		EphemeralStorage:   "20Gi",
 		NodeSelector:       map[string]string{},
 		ServiceAnnotations: map[string]string{},
 		ImagePullPolicy:    "IfNotPresent",
@@ -72,6 +76,8 @@ func FromData(data map[string]string) (Config, error) {
 			cfg.CPU = v
 		case "memory":
 			cfg.Memory = v
+		case "ephemeralStorage":
+			cfg.EphemeralStorage = v
 		case "tailnetDomain":
 			cfg.TailnetDomain = v
 		case "imagePullPolicy":
