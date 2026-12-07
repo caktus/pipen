@@ -17,3 +17,9 @@ Exchange a cluster ServiceAccount token for a GitHub token:
 
 Remember: the API server must run with --anonymous-auth=true, or the
 broker cannot read the cluster discovery paths and exchanges fail.
+{{- if hasSuffix ":latest" .Values.image }}
+
+Warning: the image reference {{ .Values.image }} is mutable. The
+IfNotPresent pull policy will not re-pull it on nodes that already have
+it. Tag each new build with a unique reference.
+{{- end }}
