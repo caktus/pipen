@@ -49,12 +49,13 @@ func testScheme(t *testing.T) *runtime.Scheme {
 
 func testConfig() config.Config {
 	return config.Config{
-		Image:        "ghcr.io/caktus/pipen:latest",
-		HomeSize:     "10Gi",
-		CPU:          "4",
-		Memory:       "8Gi",
-		NodeSelector: map[string]string{"openebs.io/engine": "mayastor"},
-		StorageClass: "mayastor-2",
+		Image:            "ghcr.io/caktus/pipen:latest",
+		HomeSize:         "10Gi",
+		CPU:              "4",
+		Memory:           "8Gi",
+		EphemeralStorage: "20Gi",
+		NodeSelector:     map[string]string{"openebs.io/engine": "mayastor"},
+		StorageClass:     "mayastor-2",
 		ServiceAnnotations: map[string]string{
 			"tailscale.com/expose": "true",
 		},
@@ -697,6 +698,10 @@ func TestReconcileCreatesSandbox(t *testing.T) {
 	if ctr.Resources.Requests.Cpu().String() != "4" {
 		t.Errorf("podTemplate cpu = %s, want 4", ctr.Resources.Requests.Cpu())
 	}
+	req, lim := storedEphemeral(ctr.Resources.Requests, ctr.Resources.Limits)
+	if req.String() != "20Gi" || lim.String() != "20Gi" {
+		t.Errorf("podTemplate ephemeral-storage req/lim = %v/%v, want 20Gi/20Gi (operator default)", req, lim)
+	}
 	envs := map[string]string{}
 	for _, e := range ctr.Env {
 		envs[e.Name] = e.Value
@@ -1129,8 +1134,8 @@ func getSandbox(t *testing.T, c client.Client) *v1beta1.Sandbox {
 }
 
 // containerResources builds the env container requests and limits (equal
-// values) from cpu and memory strings.
-func containerResources(cpu, memory string) corev1.ResourceRequirements {
+// values) from cpu, memory and ephemeral-storage strings.
+func containerResources(cpu, memory, ephemeral string) corev1.ResourceRequirements {
 	parse := func(s string) resource.Quantity {
 		q, err := resource.ParseQuantity(s)
 		if err != nil {
@@ -1139,20 +1144,27 @@ func containerResources(cpu, memory string) corev1.ResourceRequirements {
 		return q
 	}
 	res := corev1.ResourceList{
-		corev1.ResourceCPU:    parse(cpu),
-		corev1.ResourceMemory: parse(memory),
+		corev1.ResourceCPU:              parse(cpu),
+		corev1.ResourceMemory:           parse(memory),
+		corev1.ResourceEphemeralStorage: parse(ephemeral),
 	}
 	return corev1.ResourceRequirements{Requests: res, Limits: res}
 }
 
+// storedEphemeral returns the stored ephemeral-storage request and limit
+// of a container.
+func storedEphemeral(req, lim corev1.ResourceList) (resource.Quantity, resource.Quantity) {
+	return req[corev1.ResourceEphemeralStorage], lim[corev1.ResourceEphemeralStorage]
+}
+
 // sandboxWithEnvResources is a running sandbox with the env container
-// (cpu and memory requests and limits), the stored effective TTL
-// annotation, and a matching service.
-func sandboxWithEnvResources(ttl string, shutdownTime *metav1.Time, cpu, memory string) *v1beta1.Sandbox {
+// (cpu, memory and ephemeral-storage requests and limits), the stored
+// effective TTL annotation, and a matching service.
+func sandboxWithEnvResources(ttl string, shutdownTime *metav1.Time, cpu, memory, ephemeral string) *v1beta1.Sandbox {
 	sb := sandboxWithTTL(ttl, shutdownTime)
 	sb.Spec.PodTemplate.Spec.Containers = []corev1.Container{{
 		Name:      "env",
-		Resources: containerResources(cpu, memory),
+		Resources: containerResources(cpu, memory, ephemeral),
 	}}
 	return sb
 }
@@ -1163,7 +1175,7 @@ func TestReconcileUnchangedResourcesIsNoOp(t *testing.T) {
 	pen := newPen()
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi")
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
 	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, testConfig())
@@ -1183,7 +1195,7 @@ func TestReconcileResourceMismatchPatchesTemplateAndSuspends(t *testing.T) {
 	pen.Spec.Memory = "8Gi"
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi")
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi", "20Gi")
 	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, testConfig())
@@ -1210,7 +1222,7 @@ func TestReconcilePausedPenGetsTemplateWithoutModeChange(t *testing.T) {
 	pen.Spec.Memory = "8Gi"
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi")
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi", "20Gi")
 	sandbox.Spec.OperatingMode = v1beta1.SandboxOperatingModeSuspended
 	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
 	c := newClient(t, objs...)
@@ -1235,7 +1247,7 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	pen := newPen()
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi")
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
 	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
 	cfg := testConfig()
 	cfg.CPU = "8"
@@ -1272,6 +1284,102 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	p := getPen(t, c)
 	if p.Status.Phase == v1alpha1.PhaseFailed {
 		t.Errorf("phase = %q, want not Failed (message %q)", p.Status.Phase, p.Status.Message)
+	}
+}
+
+// TestReconcileEphemeralStorageOverride: spec.ephemeralStorage overrides
+// the operator default in the created sandbox.
+func TestReconcileEphemeralStorageOverride(t *testing.T) {
+	pen := newPen()
+	pen.Spec.EphemeralStorage = "5Gi"
+	objs := append([]client.Object{ownedNS(t, devNS), pen}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+	got := getSandbox(t, c)
+	ctr := got.Spec.PodTemplate.Spec.Containers[0]
+	req, lim := storedEphemeral(ctr.Resources.Requests, ctr.Resources.Limits)
+	if req.String() != "5Gi" || lim.String() != "5Gi" {
+		t.Errorf("ephemeral-storage req/lim = %v/%v, want 5Gi/5Gi (spec override)", req, lim)
+	}
+}
+
+// TestReconcileMissingEphemeralStorageConverges: a sandbox stored before
+// this feature has no ephemeral-storage entry at all (client-go reads it
+// back as nil). The first reconcile converges exactly once: the stored
+// template gets the operator default, the unpaused pen goes through
+// Suspended so the pod restarts from the new template, and the next pass
+// is a no-op.
+func TestReconcileMissingEphemeralStorageConverges(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	ctr := &sandbox.Spec.PodTemplate.Spec.Containers[0]
+	delete(ctr.Resources.Requests, corev1.ResourceEphemeralStorage)
+	delete(ctr.Resources.Limits, corev1.ResourceEphemeralStorage)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	got := getSandbox(t, c)
+	gotCtr := got.Spec.PodTemplate.Spec.Containers[0]
+	req, lim := storedEphemeral(gotCtr.Resources.Requests, gotCtr.Resources.Limits)
+	if req.String() != "20Gi" || lim.String() != "20Gi" {
+		t.Errorf("ephemeral-storage req/lim = %v/%v, want 20Gi/20Gi after convergence", req, lim)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended (the pod restarts from the new template)", got.Spec.OperatingMode)
+	}
+	reconcileOnceWith(t, c, devNS, testConfig())
+	again := getSandbox(t, c)
+	if again.ResourceVersion != got.ResourceVersion {
+		t.Errorf("sandbox updated on the second pass: resourceVersion %q, want %q", again.ResourceVersion, got.ResourceVersion)
+	}
+}
+
+// TestReconcileConfigEphemeralChangeConvergesEmptySpecPen: a pen that
+// pins no ephemeral-storage follows the operator default, so changing
+// that default converges every pen once (a Suspended cycle restarts the
+// pod) and the next pass is a no-op.
+func TestReconcileConfigEphemeralChangeConvergesEmptySpecPen(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	cfg := testConfig()
+	cfg.EphemeralStorage = "40Gi"
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, cfg)
+	got := getSandbox(t, c)
+	gotCtr := got.Spec.PodTemplate.Spec.Containers[0]
+	req, lim := storedEphemeral(gotCtr.Resources.Requests, gotCtr.Resources.Limits)
+	if req.String() != "40Gi" || lim.String() != "40Gi" {
+		t.Errorf("ephemeral-storage req/lim = %v/%v, want 40Gi/40Gi after the config change", req, lim)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended (the pod restarts with the new limit)", got.Spec.OperatingMode)
+	}
+	reconcileOnceWith(t, c, devNS, cfg)
+	again := getSandbox(t, c)
+	if again.ResourceVersion != got.ResourceVersion {
+		t.Errorf("sandbox updated on the second pass: resourceVersion %q, want %q", again.ResourceVersion, got.ResourceVersion)
+	}
+}
+
+// TestReconcileInvalidEphemeralStorageFails: an unparseable
+// spec.ephemeralStorage fails the pen and the message names the field.
+func TestReconcileInvalidEphemeralStorageFails(t *testing.T) {
+	pen := newPen()
+	pen.Spec.EphemeralStorage = "banana"
+	objs := append([]client.Object{ownedNS(t, devNS), pen}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+	p := getPen(t, c)
+	if p.Status.Phase != v1alpha1.PhaseFailed {
+		t.Errorf("phase = %q, want Failed for invalid ephemeralStorage", p.Status.Phase)
+	}
+	if !strings.Contains(p.Status.Message, "ephemeralStorage") {
+		t.Errorf("message = %q, want it to name ephemeralStorage", p.Status.Message)
 	}
 }
 
@@ -2003,7 +2111,7 @@ func storedCredentialsMount(sb *v1beta1.Sandbox) *corev1.VolumeMount {
 // the explicit cpu and memory the pen pins, plus the stored
 // dev-credentials volume and mount when secret is nonempty.
 func sandboxWithCredentials(ttl string, shutdownTime *metav1.Time, secret string) *v1beta1.Sandbox {
-	sb := sandboxWithEnvResources(ttl, shutdownTime, "4", "8Gi")
+	sb := sandboxWithEnvResources(ttl, shutdownTime, "4", "8Gi", "20Gi")
 	if secret == "" {
 		return sb
 	}
@@ -2165,7 +2273,7 @@ func TestCredentialsSuspendCycleFlipsToRunning(t *testing.T) {
 	sb := suspendedSandboxWithTTL("1h", &oldTime)
 	sb.Spec.PodTemplate.Spec.Containers = []corev1.Container{{
 		Name:      "env",
-		Resources: containerResources("4", "8Gi"),
+		Resources: containerResources("4", "8Gi", "20Gi"),
 		VolumeMounts: []corev1.VolumeMount{{
 			Name: "dev-credentials", MountPath: "/run/pipen/credentials", ReadOnly: true,
 		}},
@@ -2240,7 +2348,7 @@ func TestCredentialsAndResourcesDivergeInOneReconcile(t *testing.T) {
 	pen.Spec.TTL = "1h"
 	pen.Annotations = map[string]string{credentialsAnnotationKey: "model-keys"}
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi")
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi", "20Gi")
 	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, testConfig())
