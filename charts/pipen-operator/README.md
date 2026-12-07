@@ -48,6 +48,7 @@ extensions.
 | `config.homeSize`               | string | Home PVC size.                                                                                                                    |
 | `config.cpu`                    | string | Pod CPU request/limit.                                                                                                            |
 | `config.memory`                 | string | Pod memory request/limit.                                                                                                         |
+| `config.ephemeralStorage`       | string | Pod ephemeral-storage request/limit.                                                                                              |
 | `config.nodeSelector`           | object | Node selector for home volume attachment. Empty (default): pens can attach the home PVC to any node.                              |
 | `config.storageClass`           | string | Home PVC storage class. Empty (default): the cluster's default StorageClass applies.                                              |
 | `config.serviceAnnotations`     | object | Annotations on every pen Service (tailscale L4 exposure). The `tailscale.com/hostname` annotation is set per pen by the operator. |
@@ -60,6 +61,17 @@ extensions.
 | `operatorConfig.egressHosts`    | list   | Approved egress FQDNs. A pen with egress enabled can reach these hosts. Empty: no per-pen egress policy.                          |
 
 ## Upgrade
+
+### Version 0.5.4
+
+Pens now get an ephemeral-storage request and limit. The chart value
+`config.ephemeralStorage` sets the default (20Gi), and the Pen spec
+`ephemeralStorage` overrides it per pen.
+
+On upgrade, every existing pen without an explicit `spec.ephemeralStorage`
+goes through one Suspended cycle, so its pod restarts with the limit.
+Pens with an explicit `spec.ephemeralStorage` are untouched. The upgrade
+is a plain `helm upgrade`.
 
 ### Version 0.5.3
 
@@ -160,8 +172,11 @@ creates the pen pod from the Sandbox pod template. The pod keeps the name
 `env-<pen>`, and the home PVC stays a separate claim.
 
 The operator updates the operating mode, shutdown time, and Service setting
-on an existing Sandbox. On a cpu or memory resize it also updates the
-container resources in the stored pod template and sets the Sandbox to
-Suspended, so the pod comes back from the new template. A paused pen gets
-the template update only. A pod recreation always uses the stored Sandbox
-pod template. The home PVC stays a separate claim through pod recreation.
+on an existing Sandbox. On a cpu, memory or ephemeral-storage resize it also
+updates the container resources in the stored pod template and sets the
+Sandbox to Suspended, so the pod comes back from the new template. A changed
+ephemeral-storage operator default converges once the pens without an
+explicit `spec.ephemeralStorage`. The cpu and memory operator defaults apply
+at pen create time only. A paused pen gets the template update only. A pod
+recreation always uses the stored Sandbox pod template. The home PVC stays a
+separate claim through pod recreation.

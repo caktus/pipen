@@ -1,8 +1,9 @@
 # Operator config: cluster shape the reconciler applies to pens. The
 # operator watches this ConfigMap; a change re-reconciles all pens.
 # defaultTTL changes the shutdown time, and sandboxService changes the
-# Service setting on an existing Sandbox. The pod template on an existing
-# Sandbox stays unchanged. Service and PVC specs stay unchanged. An egress
+# Service setting on an existing Sandbox. A changed ephemeral-storage
+# default converges the pod template once on the Sandboxes whose pen sets
+# no spec.ephemeralStorage. Service and PVC specs stay unchanged. An egress
 # policy change applies to an existing pen with egress enabled.
 apiVersion: v1
 kind: ConfigMap
@@ -16,6 +17,7 @@ data:
   homeSize: {{ .Values.config.homeSize | quote }}
   cpu: {{ .Values.config.cpu | quote }}
   memory: {{ .Values.config.memory | quote }}
+  ephemeralStorage: {{ .Values.config.ephemeralStorage | quote }}
   nodeSelector: {{ .Values.config.nodeSelector | toJson | quote }}
   storageClass: {{ .Values.config.storageClass | quote }}
   serviceAnnotations: {{ .Values.config.serviceAnnotations | toJson | quote }}
