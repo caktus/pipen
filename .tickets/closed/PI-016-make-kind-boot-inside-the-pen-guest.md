@@ -2,14 +2,14 @@
 id: PI-016
 github_issue: null
 github_url: null
-last_synced: null
+last_synced: "2026-12-07T18:41:25.058160+00:00"
 synced_hash: null
 title: Make kind boot inside the pen guest
 type: Bug
 assignee: "@me"
 labels:
-  - phase/draft
   - priority/p1
+  - phase/cancelled
 context:
   relates_to:
     - PI-014

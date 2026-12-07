@@ -39,3 +39,16 @@ Validated on a local microk8s + kata 3.29.0 cluster. The guest kernel is 6.18.15
 ## Related tickets
 
 - caktus/hosted-llm#52
+
+<!-- tickets:research -->
+
+## Root cause (investigated 2026-11-22 under PI-016, verified live on the storage nodes)
+
+- Every kata artifact on the nodes was byte-identical to the stock kata-deploy 3.29.0 release (kernel `vmlinux-6.18.15-189`, guest image, agent, shim, runtime all hash-verified against the official release tarball). No component is custom.
+- The cgroup namespace is stock kata behavior: the kata agent (`src/agent/rustjail/src/container.rs:567`, tag 3.29.0) unconditionally runs `unshare(CLONE_NEWCGROUP)` when the guest is cgroup v2. The cgroupns root is the delegated pod-container cgroup the agent creates.
+- Since kernel 6.13 (`kernel/cgroup/cgroup.c`), a domain cgroup that has tasks in it and has threadable controllers (`cpuset cpu pids`) enabled in its own `subtree_control` becomes a thread root. `"domain threaded"` in `cgroup.type` is the display label for that state; no component ever writes `cgroup.type`.
+- The trigger is the docker daemon inside the pen: when runc creates docker child cgroups it enables the controllers it needs in the parent's `subtree_control` — the pen's container cgroup, which already holds the container tasks. At that moment the container cgroup becomes a thread root.
+- Consequence: enabling the domain-only `memory` controller on a thread root returns EOPNOTSUPP, and the state is irreversible while tasks are present. Observed end state: container cgroup `cgroup.type = "domain threaded"`, `subtree_control = "cpuset cpu pids"`, docker child cgroups with no memory interface. systemd in the kind node never gets the memory controller and dies; kind hangs in "Preparing nodes".
+- Upstream check (2026-11-22): kata 4.4.0 (then-latest) still unshares `CLONE_NEWCGROUP` unconditionally on v2 and ships guest kernel v6.18.62. Upgrading kata does not fix this; no upstream issue addressing the thread-root breakage was found.
+- The breakage is a general docker-in-docker-on-cgroup-v2 rule, not a kata quirk: the pen's container cgroup has internal processes, so it can never delegate the memory controller to dockerd's children. A non-kata pen on a >= 6.13 host kernel hits the identical state.
+- Red herring: kata issues #4886/#5153 "threaded mode" is host-side vCPU accounting (cgroup v1 + cgroupfs). It is unrelated to this failure; the label made it look like someone had enabled threaded mode.
