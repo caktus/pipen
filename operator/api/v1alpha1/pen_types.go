@@ -9,7 +9,7 @@ import (
 type Phase string
 
 const (
-	// PhasePending: prerequisites (the herdr-dev-<ns> Secret/ConfigMap)
+	// PhasePending: prerequisites (the pipen-dev-<ns> Secret/ConfigMap)
 	// are missing; the reconciler retries with backoff.
 	PhasePending Phase = "Pending"
 	// PhaseCreating: the Pod and/or tailnet Service are coming up.

@@ -5,7 +5,7 @@ Before=pen-setup.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/bin/herdr-env-import
+ExecStart=/usr/local/bin/pipen-env-import
 
 [Install]
 WantedBy=multi-user.target

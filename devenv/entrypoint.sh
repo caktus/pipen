@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# herdr env bootstrap (root, runs as pen-setup.service — Type=oneshot,
+# pipen env bootstrap (root, runs as pen-setup.service — Type=oneshot,
 # RemainAfterExit=yes — ordered before docker.service and ssh.service by
 # their drop-ins). systemd is PID 1 in the pen: this script used to be
 # the container entrypoint that tail-called dockerd (background) and
@@ -8,14 +8,14 @@
 # Projects the per-env inputs, then leaves. docker.service and
 # ssh.service both carry After=pen-setup.service, so every root write to
 # /home below lands before either daemon starts.
-#   /var/lib/herdr/secret/authorized_keys  — dev Secret `herdr-dev-<namespace>` (bootstrap)
-#   /var/lib/herdr/config/{models.json,settings.json,litellm_key}
-#   /var/lib/herdr/credentials/*, user Secret the pen names by
+#   /var/lib/pipen/secret/authorized_keys  — dev Secret `pipen-dev-<namespace>` (bootstrap)
+#   /var/lib/pipen/config/{models.json,settings.json,litellm_key}
+#   /var/lib/pipen/credentials/*, user Secret the pen names by
 #   annotation (all keys, optional)
-# (the k8s mounts land at /run/herdr; herdr-boot copies them to
-# /var/lib/herdr before systemd remounts /run — see herdr-boot)
+# (the k8s mounts land at /run/pipen; pipen-boot copies them to
+# /var/lib/pipen before systemd remounts /run — see pipen-boot)
 #                                       — env ConfigMap built from
-#                                         `herdr-dev-<namespace>` (bootstrap)
+#                                         `pipen-dev-<namespace>` (bootstrap)
 # The config files are each optional: a pen whose ConfigMap carries none of
 # them still boots, and the developer signs in to their own model-provider
 # account inside.
@@ -77,26 +77,39 @@ chown -R "${DEV_USER}:${DEV_USER}" "${DEV_HOME}"
 # and would block sshd.
 
 # passwordless sudo, matching the dev-VM convention
-printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${DEV_USER}" > /etc/sudoers.d/90-herdr
-chmod 0440 /etc/sudoers.d/90-herdr
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${DEV_USER}" > /etc/sudoers.d/90-pipen
+chmod 0440 /etc/sudoers.d/90-pipen
+
+# One-time migration (the 2026-12 herdr -> pipen rename): homes provisioned
+# by the herdr-named image carry ~/.herdr (ssh host keys, projected config
+# markers, credentials) and /home/.herdr (the root-level pi config marker
+# dir); the renamed layout is ~/.pipen / /home/.pipen. Move each once —
+# the markers and host keys stay valid under the new name, so the pen
+# keeps its ssh host keys and does not re-project.
+if [ -d "${DEV_HOME}/.herdr" ] && [ ! -e "${DEV_HOME}/.pipen" ]; then
+    mv "${DEV_HOME}/.herdr" "${DEV_HOME}/.pipen"
+fi
+if [ -d /home/.herdr ] && [ ! -e /home/.pipen ]; then
+    mv /home/.herdr /home/.pipen
+fi
 
 # --- ssh (key-only): authorized_keys from the projected Secret --------------
 install -d -m 700 -o "${DEV_USER}" -g "${DEV_USER}" "${DEV_HOME}/.ssh"
 install -m 600 -o "${DEV_USER}" -g "${DEV_USER}" \
-    /var/lib/herdr/secret/authorized_keys "${DEV_HOME}/.ssh/authorized_keys"
+    /var/lib/pipen/secret/authorized_keys "${DEV_HOME}/.ssh/authorized_keys"
 
 # --- pi.dev config from the projected ConfigMap -----------------------------
 # Each key is optional, and a zero-byte entry reads as absent: a pen whose
 # ConfigMap carries none of them still boots, and the developer signs in to
 # their own model-provider account inside. Placed files are 0600 (models.json
 # carries the model provider key) and leave a sha256 marker under
-# /home/.herdr/projected. A later boot whose ConfigMap dropped the key
+# /home/.pipen/projected. A later boot whose ConfigMap dropped the key
 # removes the placed copy while it still matches the marker; a file the
 # developer wrote or edited has a different hash (or no marker) and stays.
-MARKER_DIR="/home/.herdr/projected"
+MARKER_DIR="/home/.pipen/projected"
 install -d -m 700 "${MARKER_DIR}"
 for name in models.json settings.json litellm_key; do
-    src="/var/lib/herdr/config/${name}"
+    src="/var/lib/pipen/config/${name}"
     marker="${MARKER_DIR}/${name}.sha256"
     if [ "${name}" = "litellm_key" ]; then
         dest="${DEV_HOME}/.litellm_key"   # same placement as the dev-VM flow
@@ -124,22 +137,22 @@ done
 
 # --- credentials from the projected user Secret (all keys, as-is) ----------
 # No name list here: every file in the dir lands in
-# ${DEV_HOME}/.herdr/credentials/ under its own name (dir 0700, files 0600)
-# and leaves a sha256 marker under ${DEV_HOME}/.herdr/projected-credentials.
+# ${DEV_HOME}/.pipen/credentials/ under its own name (dir 0700, files 0600)
+# and leaves a sha256 marker under ${DEV_HOME}/.pipen/projected-credentials.
 # A key absent or zero-byte on a later boot drops the placed copy while it
 # still matches the marker. A file the developer wrote or edited has a
 # different hash (or no marker) and stays. A missing dir and empty files
 # read as absent: no install, no marker. Dangling entries never reach
-# /var/lib/herdr (herdr-boot skips them).
-CRED_DIR="${DEV_HOME}/.herdr/credentials"
-install -d -m 700 -o "${DEV_USER}" -g "${DEV_USER}" "${DEV_HOME}/.herdr"
+# /var/lib/pipen (pipen-boot skips them).
+CRED_DIR="${DEV_HOME}/.pipen/credentials"
+install -d -m 700 -o "${DEV_USER}" -g "${DEV_USER}" "${DEV_HOME}/.pipen"
 install -d -m 700 -o "${DEV_USER}" -g "${DEV_USER}" "${CRED_DIR}"
-CRED_MARKER_DIR="${DEV_HOME}/.herdr/projected-credentials"
+CRED_MARKER_DIR="${DEV_HOME}/.pipen/projected-credentials"
 install -d -m 700 "${CRED_MARKER_DIR}"
 # dot-named keys (.env, .netrc) are legal Secret keys, so dotglob keeps the
 # globs below seeing them, and nullglob keeps a missing dir a no-op
 shopt -s nullglob dotglob
-for src in /var/lib/herdr/credentials/*; do
+for src in /var/lib/pipen/credentials/*; do
     [ -f "${src}" ] || continue
     name="${src##*/}"
     dest="${CRED_DIR}/${name}"
@@ -156,7 +169,7 @@ for marker in "${CRED_MARKER_DIR}"/*.sha256; do
     [ -f "${marker}" ] || continue
     name="${marker##*/}"
     name="${name%.sha256}"
-    src="/var/lib/herdr/credentials/${name}"
+    src="/var/lib/pipen/credentials/${name}"
     if [ ! -s "${src}" ]; then
         dest="${CRED_DIR}/${name}"
         if [ -f "${dest}" ] && \
@@ -193,7 +206,7 @@ chown "${DEV_USER}:${DEV_USER}" "${DEV_HOME}/.bashrc"
 # exactly those paths. The env shows its own key from its first boot and
 # keeps it for its whole life, so a client sees one known_hosts prompt per
 # env, ever.
-HOST_KEYS_DIR="/home/.herdr/ssh-host-keys"
+HOST_KEYS_DIR="/home/.pipen/ssh-host-keys"
 install -d -m 700 "${HOST_KEYS_DIR}"
 ensure_ssh_host_key() {
     # $1 is a key type (ed25519, ecdsa, rsa). Create the key on the PVC if it
@@ -220,7 +233,7 @@ done
 # --- sshd (key-only, no root login): ssh.service reads this drop-in ---------
 # Written before ssh.service starts (After=pen-setup.service), not at sshd
 # exec time as the old entrypoint did.
-cat > /etc/ssh/sshd_config.d/99-herdr.conf <<'EOF'
+cat > /etc/ssh/sshd_config.d/99-pipen.conf <<'EOF'
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no

@@ -31,16 +31,16 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: [networkpolicies]
     verbs: [get, list, watch, create, update, delete]
-  # the get rules are scoped to the herdr-dev-<namespace> objects by
+  # the get rules are scoped to the pipen-dev-<namespace> objects by
   # resourceNames: the operator's existence probe (a direct APIReader) reads
   # exactly those two objects and nothing else
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get]
     resourceNames:
-      - 'herdr-dev-{{ include "dev-namespace.name" . }}'
+      - 'pipen-dev-{{ include "dev-namespace.name" . }}'
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]
     resourceNames:
-      - 'herdr-dev-{{ include "dev-namespace.name" . }}'
+      - 'pipen-dev-{{ include "dev-namespace.name" . }}'

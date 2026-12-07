@@ -18,5 +18,5 @@ dev-namespace.name in its metadata, so the namespace name is validated
 in every rendered object.
 */}}
 {{- define "dev-namespace.labels" -}}
-herdr.dev/managed: chart
+pipen.dev/managed: chart
 {{- end -}}

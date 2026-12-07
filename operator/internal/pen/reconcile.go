@@ -34,9 +34,9 @@ import (
 
 const (
 	// ownerLabel marks every object the operator creates for a pen.
-	ownerLabel = "herdr.dev/env"
+	ownerLabel = "pipen.dev/env"
 	// ownerLabelKey is the namespace label a provisioned dev namespace has.
-	ownerLabelKey = "herdr.dev/owner"
+	ownerLabelKey = "pipen.dev/owner"
 	// effectiveTTLAnnotation records the TTL used for the current shutdown time.
 	effectiveTTLAnnotation = "pipen.dev/effective-ttl"
 	// homeExpandAnnotation records when the current home expansion started
@@ -68,7 +68,7 @@ type Reconciler struct {
 	// Pens) cannot serve.
 	Client client.Client
 	// Reader is a direct API reader (the manager's APIReader) for
-	// everything that is not the Pen: namespace, herdr-dev CM/Secret,
+	// everything that is not the Pen: namespace, pipen-dev CM/Secret,
 	// PVC, Service, Pod.
 	Reader client.Reader
 	Scheme *runtime.Scheme
@@ -110,11 +110,11 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.fail(ctx, pen, reason)
 	}
 	devNS := pen.Namespace
-	if !r.objectExists(ctx, types.NamespacedName{Name: "herdr-dev-" + devNS, Namespace: devNS}, &corev1.ConfigMap{}) {
-		return r.pending(ctx, pen, fmt.Sprintf("waiting for ConfigMap herdr-dev-%s (admin bootstrap)", devNS))
+	if !r.objectExists(ctx, types.NamespacedName{Name: "pipen-dev-" + devNS, Namespace: devNS}, &corev1.ConfigMap{}) {
+		return r.pending(ctx, pen, fmt.Sprintf("waiting for ConfigMap pipen-dev-%s (admin bootstrap)", devNS))
 	}
-	if !r.objectExists(ctx, types.NamespacedName{Name: "herdr-dev-" + devNS, Namespace: devNS}, &corev1.Secret{}) {
-		return r.pending(ctx, pen, fmt.Sprintf("waiting for Secret herdr-dev-%s (admin bootstrap)", devNS))
+	if !r.objectExists(ctx, types.NamespacedName{Name: "pipen-dev-" + devNS, Namespace: devNS}, &corev1.Secret{}) {
+		return r.pending(ctx, pen, fmt.Sprintf("waiting for Secret pipen-dev-%s (admin bootstrap)", devNS))
 	}
 
 	homeSize := orDefault(pen.Spec.HomeSize, cfg.HomeSize)
@@ -232,7 +232,7 @@ func (r *Reconciler) namespaceProvisioned(ctx context.Context, ns string) (strin
 		return "", "namespace not provisioned"
 	}
 	if owner == "" {
-		return "", fmt.Sprintf("namespace %s has an empty herdr.dev/owner label", ns)
+		return "", fmt.Sprintf("namespace %s has an empty pipen.dev/owner label", ns)
 	}
 	return owner, ""
 }
@@ -514,8 +514,8 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 	privileged := true
 	automountToken := false
 	devConfigOptional := true
-	secKey := "herdr-dev-" + pen.Namespace
-	cmKey := "herdr-dev-" + pen.Namespace
+	secKey := "pipen-dev-" + pen.Namespace
+	cmKey := "pipen-dev-" + pen.Namespace
 	nodeSelector := cfg.NodeSelector
 	spec := corev1.PodSpec{
 		RuntimeClassName:             runtimeClassPtr(cfg.RuntimeClass),
@@ -534,8 +534,8 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 			Resources: corev1.ResourceRequirements{Requests: res, Limits: res},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: "home", MountPath: "/home"},
-				{Name: "dev-secret", MountPath: "/run/herdr/secret", ReadOnly: true},
-				{Name: "dev-config", MountPath: "/run/herdr/config", ReadOnly: true},
+				{Name: "dev-secret", MountPath: "/run/pipen/secret", ReadOnly: true},
+				{Name: "dev-config", MountPath: "/run/pipen/config", ReadOnly: true},
 			},
 		}},
 		Volumes: []corev1.Volume{
@@ -823,7 +823,7 @@ func applyCredentials(spec *corev1.PodSpec, secretName string) bool {
 	var wantMount *corev1.VolumeMount
 	if secretName != "" {
 		wantMount = &corev1.VolumeMount{
-			Name: "dev-credentials", MountPath: "/run/herdr/credentials", ReadOnly: true,
+			Name: "dev-credentials", MountPath: "/run/pipen/credentials", ReadOnly: true,
 		}
 	}
 	mountIdx := -1
