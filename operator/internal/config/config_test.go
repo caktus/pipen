@@ -11,6 +11,7 @@ func TestFromDataFull(t *testing.T) {
 		"homeSize":           "20Gi",
 		"cpu":                "2",
 		"memory":             "4Gi",
+		"ephemeralStorage":   "40Gi",
 		"nodeSelector":       `{"openebs.io/engine":"mayastor"}`,
 		"storageClass":       "mayastor-2",
 		"serviceAnnotations": `{"tailscale.com/expose":"true"}`,
@@ -27,6 +28,7 @@ func TestFromDataFull(t *testing.T) {
 		HomeSize:           "20Gi",
 		CPU:                "2",
 		Memory:             "4Gi",
+		EphemeralStorage:   "40Gi",
 		NodeSelector:       map[string]string{"openebs.io/engine": "mayastor"},
 		StorageClass:       "mayastor-2",
 		ServiceAnnotations: map[string]string{"tailscale.com/expose": "true"},
@@ -48,8 +50,8 @@ func TestFromDataMinimal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FromData: %v", err)
 	}
-	if cfg.HomeSize != "10Gi" || cfg.CPU != "4" || cfg.Memory != "8Gi" {
-		t.Errorf("defaults not applied: homeSize=%q cpu=%q memory=%q", cfg.HomeSize, cfg.CPU, cfg.Memory)
+	if cfg.HomeSize != "10Gi" || cfg.CPU != "4" || cfg.Memory != "8Gi" || cfg.EphemeralStorage != "20Gi" {
+		t.Errorf("defaults not applied: homeSize=%q cpu=%q memory=%q ephemeralStorage=%q", cfg.HomeSize, cfg.CPU, cfg.Memory, cfg.EphemeralStorage)
 	}
 	if cfg.ImagePullPolicy != "IfNotPresent" {
 		t.Errorf("imagePullPolicy = %q, want IfNotPresent", cfg.ImagePullPolicy)
