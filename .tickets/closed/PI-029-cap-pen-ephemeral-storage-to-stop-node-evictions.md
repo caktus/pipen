@@ -2,13 +2,13 @@
 id: PI-029
 github_issue: 29
 github_url: https://github.com/caktus/pipen/issues/29
-last_synced: "2026-12-07T18:35:46.416165+00:00"
+last_synced: '2026-12-07T21:54:41.629611+00:00'
 synced_hash: fa22908c6c67dda3ee6c89e4175a27731c901683bdf0fc4d4bf24be1bc5792a0
 title: Cap pen ephemeral storage to stop node evictions
 type: Bug
-assignee: "@me"
+assignee: '@me'
 labels:
-  - phase/plan-ready
+- phase/done
 context:
   relates_to: []
 ---
