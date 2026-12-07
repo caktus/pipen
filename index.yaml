@@ -157,6 +157,20 @@ entries:
     urls:
     - dev-namespace-0.2.0.tgz
     version: 0.2.0
+  gh-token-broker:
+  - apiVersion: v2
+    appVersion: 0.0.0
+    created: "2026-12-07T13:01:44.442571227Z"
+    description: In-cluster gh-token-broker (RFC 8693 STS) that exchanges cluster
+      ServiceAccount tokens for scoped GitHub App installation tokens, gated by CEL
+      policies.
+    digest: 18e46ae6c60efdd7de70318d4eab6e99519574002ccd67719b6a9d5fdaf76ed9
+    home: https://github.com/caktus/pipen
+    name: gh-token-broker
+    type: application
+    urls:
+    - gh-token-broker-0.1.0.tgz
+    version: 0.1.0
   pipen-operator:
   - apiVersion: v2
     appVersion: 0.2.0
@@ -249,4 +263,4 @@ entries:
     urls:
     - pipen-operator-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-07T03:59:21.71702815Z"
+generated: "2026-12-07T13:01:44.442612813Z"
