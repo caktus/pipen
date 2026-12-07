@@ -21,6 +21,9 @@ All docs, tickets, and chat follow the `simple-english` skill (Plain mode): shor
 
 Tickets are markdown files under `.tickets/`. Manage them only with the `tickets-as-code` skill CLI (`ticket_ops.py`). Do not edit frontmatter by hand. Keep published ticket bodies in sync with their GitHub issues (`ticket_ops sync`).
 
+- Commit the ticket lifecycle state (the final `advance` and the move to `closed/`) on the feature's PR branch before merging, so each PR is self-contained. Do not do it in a separate commit after the merge.
+- Run the prettier hook on changed ticket files before committing: `ticket_ops` rewrites frontmatter in a style the hook rewrites, and CI checks it.
+
 ## Skills
 
 Third-party skills are installed with `npx skills add` (project scope, universal agents) and pinned in `skills-lock.json` with commit and content hash. The skill folders under `.agents/skills/` are gitignored; only the lockfile is tracked. Add and update skills through `npx skills add` / `npx skills update`, never by copying folders or tracking them.
