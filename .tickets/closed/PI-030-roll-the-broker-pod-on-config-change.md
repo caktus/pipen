@@ -2,13 +2,13 @@
 id: PI-030
 github_issue: 30
 github_url: https://github.com/caktus/pipen/issues/30
-last_synced: "2026-12-07T21:14:07.757192+00:00"
+last_synced: "2026-12-07T22:45:39.766364+00:00"
 synced_hash: 24353c5e101e23e1e2ba61a5d96acc38b432534a4d920d7b982be304b5ef2d33
 title: Roll the broker pod on config change
 type: Task
 assignee: "@me"
 labels:
-  - phase/plan-ready
+  - phase/done
 context:
   relates_to:
     - PI-027
