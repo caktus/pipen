@@ -201,12 +201,20 @@ jobs:
           # dockerd is a systemd service with the pinned systemd cgroup
           # driver (the cgroup-v2 memory-delegation proof happens in the
           # kata validation, where the FUSE rootfs makes it non-trivial)
+          # capture first: the step shell runs with pipefail, so
+          # `docker info | grep -q` fails when grep exits before the
+          # still-streaming docker info finishes writing (SIGPIPE). The
+          # captured output is also what the failure branch dumps.
+          info=""
           for i in $(seq 1 30); do
-            docker exec pipen-probe1 docker info >/dev/null 2>&1 && break
+            if info="$(docker exec pipen-probe1 docker info 2>&1)" \
+              && grep -q "Cgroup Driver: systemd" <<<"$info"; then
+              break
+            fi
             sleep 2
           done
-          docker exec pipen-probe1 docker info | grep -q "Cgroup Driver: systemd" \
-            || { docker exec pipen-probe1 docker info >&2; echo "cgroup driver is not systemd" >&2; exit 1; }
+          grep -q "Cgroup Driver: systemd" <<<"$info" \
+            || { printf '%s\n' "$info" >&2; echo "cgroup driver is not systemd" >&2; exit 1; }
           docker exec pipen-probe1 id probe >/dev/null
           docker exec pipen-probe1 test ! -e /home/probe/.pi/agent \
             || { echo "~/.pi/agent exists with an empty config" >&2; exit 1; }
