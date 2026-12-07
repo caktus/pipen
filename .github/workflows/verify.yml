@@ -529,6 +529,7 @@ jobs:
             --set config.homeSize=1Gi \
             --set config.cpu=100m \
             --set config.memory=128Mi \
+            --set config.ephemeralStorage=1Gi \
             --set config.storageClass=expandable
           kubectl -n pipen patch configmap pipen-operator-config \
             --type merge -p '{"data":{"serviceAnnotations":"{}"}}'
@@ -807,6 +808,9 @@ jobs:
           mem=$(kubectl -n env-ci get pod env-ci-smoke \
             -o jsonpath='{.spec.containers[0].resources.requests.memory}')
           [ "$mem" = "256Mi" ] || { echo "pod memory = $mem, want 256Mi" >&2; exit 1; }
+          ephem=$(kubectl -n env-ci get pod env-ci-smoke \
+            -o json | python3 -c 'import sys, json; print(json.load(sys.stdin)["spec"]["containers"][0]["resources"]["limits"]["kubernetes.io/ephemeral-storage"])')
+          [ "$ephem" = "1Gi" ] || { echo "pod ephemeral-storage = $ephem, want 1Gi" >&2; exit 1; }
       - name: The pen is Ready again after the resize
         run: |
           phase=""
