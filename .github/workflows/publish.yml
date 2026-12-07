@@ -112,5 +112,5 @@ jobs:
             | tail -n +15 \
             | while read -r old; do
                 echo "deleting ${IMAGE}:${old}"
-                "$crane" del "${IMAGE}:${old}"
+                "$crane" delete "${IMAGE}:${old}"
               done
