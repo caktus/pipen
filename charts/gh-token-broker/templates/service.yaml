@@ -1,0 +1,16 @@
+# In-cluster entry point for RFC 8693 exchanges (POST /token).
+# server.bind in the values must match this port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gh-token-broker
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: gh-token-broker
+spec:
+  selector:
+    app.kubernetes.io/name: gh-token-broker
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

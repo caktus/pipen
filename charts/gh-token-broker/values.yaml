@@ -1,0 +1,79 @@
+# Broker image (full reference). gh-token-broker publishes no upstream
+# image: build it from https://github.com/abinnovision/gh-token-broker,
+# stage it where the nodes can see it, and pin the reference here (or via
+# release_values).
+image: "gh-token-broker:latest"
+
+# Pod image pull policy.
+imagePullPolicy: "IfNotPresent"
+
+# Namespace the broker runs in.
+namespace: broker
+
+# GitHub App. The chart never carries the private key: create the Secret
+# on the cluster first, then point here at it.
+#   kubectl create secret generic gh-app -n <namespace> \
+#     --from-file=app.pem=<path to the App private key>
+githubApp:
+  appId: 0
+  existingSecret: "gh-app"
+  # Key inside existingSecret that holds the PEM private key.
+  secretKey: "app.pem"
+
+# The cluster CA that signed the API server certificate, as PEM text.
+# The broker runs with SSL_CERT_FILE pointing at this bundle so it can
+# verify the cluster issuer's TLS. Required: the render fails without it.
+clusterCA: ""
+
+# The broker's own config, rendered verbatim into ConfigMap
+# gh-token-broker-config (key config.yaml). Format per the broker's
+# config.schema.json. githubApp in the file is composed here from
+# .Values.githubApp (appId + fixed privateKeyPath).
+
+server:
+  # Must match the Service port (8080).
+  bind: ":8080"
+  # Stable URL that identifies this broker. Used verbatim in its OAuth
+  # metadata. Not resolved by the broker itself.
+  issuer: "https://gh-token-broker.example"
+
+oidc:
+  clockSkewSeconds: 60
+  # The cluster issuer. Tokens from this issuer are verified against the
+  # cluster's JWKS. The discovery document and JWKS must be reachable by
+  # the broker pod without credentials: the chart ships the
+  # system:unauthenticated binding for the two discovery paths, and the
+  # API server must run with --anonymous-auth=true (see README).
+  issuers:
+    - name: cluster
+      issuer: "https://kubernetes.default.svc"
+      # Unique per deployment: the audience every caller token must carry
+      # (mint with `kubectl create token <sa> -n <ns> --audience <this>`).
+      audience: "https://gh-token-broker.example/broker"
+      # Claims policies may read. Only flat string/boolean claims work.
+      claims:
+        - sub
+      # Pinned before any policy runs: only the caller SA may exchange.
+      require:
+        sub:
+          - "system:serviceaccount:broker:broker-test"
+      # Upper bound on token age (exp - iat) in seconds.
+      maxTokenLifetimeSeconds: 900
+
+# CEL policies, passed through to the config file.
+policies:
+  - name: caktus-pipen
+    issuer: cluster
+    condition: 'caller.sub == "system:serviceaccount:broker:broker-test" && request.resource == "repo:caktus/pipen"'
+    grant:
+      permissions:
+        contents: read
+
+# Pod cpu/memory request and limit.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi

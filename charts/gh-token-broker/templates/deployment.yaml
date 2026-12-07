@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gh-token-broker
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: gh-token-broker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gh-token-broker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gh-token-broker
+    spec:
+      serviceAccountName: gh-token-broker
+      containers:
+        - name: broker
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # Go reads SSL_CERT_FILE for its root store. The bundle holds
+          # the cluster CA, so the broker trusts the API server when it
+          # does OIDC discovery of the cluster issuer.
+          env:
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/cluster/ca.crt
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+{{ toYaml .Values.resources | indent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/gh-token-broker/config.yaml
+              subPath: config.yaml
+            - name: app-key
+              mountPath: /etc/gh-token-broker/app.pem
+              subPath: {{ .Values.githubApp.secretKey }}
+            - name: cluster-ca
+              mountPath: /etc/ssl/cluster
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: gh-token-broker-config
+        - name: app-key
+          secret:
+            secretName: {{ .Values.githubApp.existingSecret }}
+        - name: cluster-ca
+          secret:
+            secretName: gh-token-broker-cluster-ca
