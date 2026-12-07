@@ -2,16 +2,16 @@
 id: PI-030
 github_issue: 30
 github_url: https://github.com/caktus/pipen/issues/30
-last_synced: '2026-12-07T21:14:07.757192+00:00'
+last_synced: "2026-12-07T21:14:07.757192+00:00"
 synced_hash: 24353c5e101e23e1e2ba61a5d96acc38b432534a4d920d7b982be304b5ef2d33
 title: Roll the broker pod on config change
 type: Task
-assignee: '@me'
+assignee: "@me"
 labels:
-- phase/plan-ready
+  - phase/plan-ready
 context:
   relates_to:
-  - PI-027
+    - PI-027
 ---
 
 As an operator, I want the broker pod to restart when its configuration changes, so that a helm upgrade applies new policies, callers, or app ids without a manual step.
