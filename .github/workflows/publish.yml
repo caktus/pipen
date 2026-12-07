@@ -112,5 +112,13 @@ jobs:
             | tail -n +15 \
             | while read -r old; do
                 echo "deleting ${IMAGE}:${old}"
+                # GHCR refuses to delete an image index, and buildx pushes
+                # the tag as an index (the platform manifest plus a build
+                # attestation). Delete the child manifests first, then the
+                # tag. A plain manifest has no .manifests field, so the
+                # loop is a no-op for single-manifest tags.
+                for digest in $("$crane" manifest "${IMAGE}:${old}" | jq -r '(.manifests // [])[] | .digest'); do
+                  "$crane" delete "${IMAGE}@${digest}"
+                done
                 "$crane" delete "${IMAGE}:${old}"
               done
