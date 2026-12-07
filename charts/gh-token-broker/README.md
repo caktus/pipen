@@ -51,12 +51,21 @@ helm install broker charts/gh-token-broker \
   --set image=<staged broker image>
 ```
 
+Tag each new build with a unique reference instead of the default
+:latest, because that tag is mutable and the IfNotPresent pull policy
+will not re-pull it on nodes that already have it. The staged image must
+also ship the public roots it needs for github.com, because the mounted
+bundle file does not replace the image's /etc/ssl/certs directory
+store.
+
 Chart defaults carry the caktus config: issuer
 `https://kubernetes.default.svc`, one policy for
 `system:serviceaccount:broker:broker-test` to read `caktus/pipen`. The
 policy's `require`/`condition` name the caller ServiceAccount; make sure
 that SA exists in the cluster and mint caller tokens with the configured
 audience (`kubectl create token <sa> -n <ns> --audience <audience>`).
+The defaults are the caktus spike config. Other fleets must override
+`policies` and each issuer's `require` block before installing.
 
 Run the test hook after deploying:
 

@@ -1,7 +1,8 @@
-# Broker image (full reference). gh-token-broker publishes no upstream
-# image: build it from https://github.com/abinnovision/gh-token-broker,
-# stage it where the nodes can see it, and pin the reference here (or via
-# release_values).
+# Broker image (full reference). The upstream publishes no image. Build
+# it from https://github.com/abinnovision/gh-token-broker. Stage it where
+# the nodes can see it. Pin the reference here (or via release_values).
+# Tag each new build with a unique reference, not a shared tag like
+# :latest.
 image: "gh-token-broker:latest"
 
 # Pod image pull policy.
@@ -23,6 +24,9 @@ githubApp:
 # The cluster CA that signed the API server certificate, as PEM text.
 # The broker runs with SSL_CERT_FILE pointing at this bundle so it can
 # verify the cluster issuer's TLS. Required: the render fails without it.
+# The staged image must ship the public roots it needs for github.com,
+# because this bundle file does not replace the image's /etc/ssl/certs
+# directory store.
 clusterCA: ""
 
 # The broker's own config, rendered verbatim into ConfigMap
