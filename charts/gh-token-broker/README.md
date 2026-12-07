@@ -1,0 +1,115 @@
+# gh-token-broker
+
+Installs [gh-token-broker](https://github.com/abinnovision/gh-token-broker)
+in the cluster: the RFC 8693 token-exchange service that swaps cluster
+ServiceAccount tokens for scoped GitHub App installation tokens, gated by
+CEL policies. The chart installs the broker Deployment, its Service,
+ServiceAccount, config, the cluster CA it needs for TLS, and the RBAC that
+lets it read the cluster's OIDC discovery paths.
+
+The broker verifies caller tokens against the cluster issuer
+(`https://kubernetes.default.svc` by default), so it reads the discovery
+document and JWKS from the cluster API without any credential of its own.
+
+## Cluster prerequisite (not set by this chart)
+
+The API server must accept anonymous reads of the two discovery paths:
+
+1. RBAC authorisation on (microk8s: `microk8s enable rbac`).
+2. `--anonymous-auth=true` on the API server. On microk8s this is one line
+   in `/var/snap/microk8s/current/args/kube-apiserver`, then a restart.
+   This flag is a cluster-level operator decision; the chart never touches
+   API server args.
+
+The chart ships ClusterRole and ClusterRoleBinding
+`gh-token-broker-issuer-discovery`, which grant `system:unauthenticated`
+GET on exactly `/.well-known/openid-configuration` and `/openid/v1/jwks`.
+Nothing else is opened to anonymous callers (everything else stays 403).
+The exposed material is the issuer metadata and the public signing keys.
+Keep the API reachable only from your private network, as with any other
+cluster API exposure.
+
+## Install
+
+Create the GitHub App key Secret first (the chart references it, it does
+not create it):
+
+```sh
+kubectl create secret generic gh-app -n <namespace> \
+  --from-file=app.pem=<path to the App private key>
+```
+
+Then, with the cluster CA in a file:
+
+```sh
+helm install broker charts/gh-token-broker \
+  --namespace broker --create-namespace \
+  --set-file clusterCA=<path to the cluster CA pem> \
+  --set githubApp.appId=<numeric App id> \
+  --set server.issuer=<stable url> \
+  --set 'oidc.issuers[0].audience=<unique audience>' \
+  --set image=<staged broker image>
+```
+
+Chart defaults carry the caktus config: issuer
+`https://kubernetes.default.svc`, one policy for
+`system:serviceaccount:broker:broker-test` to read `caktus/pipen`. The
+policy's `require`/`condition` name the caller ServiceAccount; make sure
+that SA exists in the cluster and mint caller tokens with the configured
+audience (`kubectl create token <sa> -n <ns> --audience <audience>`).
+
+Run the test hook after deploying:
+
+```sh
+helm test broker -n broker
+```
+
+## Objects
+
+- Release namespace (value `namespace`, default `broker`), created with
+  `--create-namespace` or pre-created; the chart does not manage it
+- ServiceAccount `gh-token-broker`
+- ClusterRole/ClusterRoleBinding `gh-token-broker-issuer-discovery`
+  (anonymous GET on the two discovery paths)
+- ConfigMap `gh-token-broker-config` (key `config.yaml`)
+- Secret `gh-token-broker-cluster-ca` (key `ca.crt`, from value
+  `clusterCA`)
+- Deployment `gh-token-broker` (one replica)
+- Service `gh-token-broker` (port 8080)
+- Test hook pod `helm test`
+
+## Values
+
+| Name                       | Type   | Description                                                                                |
+| -------------------------- | ------ | ------------------------------------------------------------------------------------------ |
+| `image`                    | string | Broker image (full reference). The upstream publishes no image; stage one and pin it.      |
+| `imagePullPolicy`          | string | Pod image pull policy.                                                                     |
+| `namespace`                | string | Namespace the broker runs in.                                                              |
+| `githubApp.appId`          | int    | Numeric GitHub App id.                                                                     |
+| `githubApp.existingSecret` | string | Secret holding the App private key (create it before installing).                          |
+| `githubApp.secretKey`      | string | Key inside that Secret with the PEM key.                                                   |
+| `clusterCA`                | string | Cluster CA (PEM text) the broker uses to trust the API server. Required.                   |
+| `server.bind`              | string | Broker listen address. Must match the Service port (8080).                                 |
+| `server.issuer`            | string | Stable URL identifying this broker in its OAuth metadata.                                  |
+| `oidc.clockSkewSeconds`    | int    | Clock skew allowed on token time checks.                                                   |
+| `oidc.issuers`             | list   | Broker issuer entries, passed through to the config (see the broker's config.schema.json). |
+| `policies`                 | list   | CEL policies, passed through to the config.                                                |
+| `resources`                | object | Pod cpu/memory request and limit.                                                          |
+
+## Exchanging a token
+
+```sh
+TOK=$(kubectl create token broker-test -n broker \
+  --audience <configured audience> --duration 10m)
+
+curl -X POST http://gh-token-broker.<namespace>.svc:8080/token \
+  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  --data-urlencode resource=repo:caktus/pipen \
+  --data-urlencode scope=contents:read \
+  --data-urlencode subject_token="$TOK" \
+  --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token
+```
+
+The response is a GitHub App installation token scoped to the requested
+resource and the policy's grant. Tokens can be replayed until they expire;
+keep `maxTokenLifetimeSeconds` low.

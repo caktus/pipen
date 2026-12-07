@@ -1,0 +1,21 @@
+# The broker config, rendered from values. githubApp is composed here:
+# appId from values, privateKeyPath fixed (the key is mounted from the
+# operator-created Secret, never from values).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gh-token-broker-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: gh-token-broker
+data:
+  config.yaml: |
+{{ toYaml (dict
+      "server" .Values.server
+      "oidc" .Values.oidc
+      "githubApp" (dict
+        "appId" .Values.githubApp.appId
+        "privateKeyPath" "/etc/gh-token-broker/app.pem"
+      )
+      "policies" .Values.policies
+    ) | nindent 4 }}
