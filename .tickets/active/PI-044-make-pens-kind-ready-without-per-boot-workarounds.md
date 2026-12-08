@@ -1,9 +1,9 @@
 ---
-id: PI-031
-github_issue: null
-github_url: null
-last_synced: null
-synced_hash: null
+id: PI-044
+github_issue: 44
+github_url: https://github.com/caktus/pipen/issues/44
+last_synced: "2026-12-08T04:06:54.334920+00:00"
+synced_hash: fa1807f929d28e3470dcced4ed4edf61f2ac792e7dc0492fba7e0d054ce54c79
 title: Make pens kind-ready without per-boot workarounds
 type: Feature
 assignee: "@me"
