@@ -14,45 +14,44 @@ Two kata-guest gaps stop stock `kindest/node` from booting in a pen
    no-op on hosts that already have `/dev/kmsg`.
 2. The node entrypoint picks `fuse-overlayfs` on a FUSE-backed pen
    rootfs. That snapshotter needs `/dev/fuse`, which the kata guest
-   also lacks. The image does not fix that gap. Use the upstream env
-   override instead (see below).
+   also lacks. The image does not fix that gap either. The pen's
+   `pipen-kind` wrapper sets the upstream env override instead (see
+   below).
 
 ## Versions (keep in lockstep)
 
 | Component           | Version                                                                                                                       |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | base `kindest/node` | `v1.32.2`, digest `sha256:142f543559cc55d64e1ab9341df08e5ced84bd2e893736da8f51320f26f5950b` (pinned in the Dockerfile `FROM`) |
-| kind                | `0.27.0` (tested with the v1.32.2 node image)                                                                                 |
+| kind                | `0.33.0` (tested with the v1.32.2 node image)                                                                                 |
+| kubectl             | `v1.32.2` (the client matches the node's k8s 1.32)                                                                            |
 
-To update: bump the digest in `Dockerfile` (same tag) and the kind
-version together. Re-run the local kata validation.
+To update: bump the digest in `Dockerfile` (same tag), the kind version,
+and the kubectl version together. Bump the same pins in `devenv/Dockerfile`
+(kind, kubectl) and the image pin in `devenv/kind.yaml`. Re-run the local
+kata validation.
 
-## Install kind and kubectl in the pen
+## Tools (baked into the pen image)
 
-The pen has public-internet egress by default. The pen has
-passwordless sudo. You install both tools from inside the pen. The
-pens are linux/amd64. The kubectl client (v1.32.2) matches the
-node's k8s 1.32.
-
-```sh
-sudo curl -Lo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
-sudo chmod +x /usr/local/bin/kind
-sudo curl -Lo /usr/local/bin/kubectl https://dl.k8s.io/v1.32.2/bin/linux/amd64/kubectl
-sudo chmod +x /usr/local/bin/kubectl
-```
-
-The tools live on the temporary rootfs, so rerun the install if the
-pen's pod is recreated.
-
-When you bump the lockstep table above, bump these two pins with it.
+kind, kubectl, and the docker compose + buildx CLI plugins are baked into
+the pen image at the lockstep versions above (`devenv/Dockerfile`). No
+per-boot or per-pen install is needed. A restricted host that still needs
+manual installs or extra kind flags: see `docs/kata-pen-limits.md`.
 
 ## Use
 
+From inside the pen:
+
 ```sh
-# from inside the pen:
-KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native \
-  kind create cluster --name myenv --image pipen-kind-node:ho052
+pipen-kind --name myenv
 ```
+
+`pipen-kind` (`/usr/local/bin/pipen-kind`) pulls
+`ghcr.io/caktus/pipen-kind-node:v1.32.2` when it is absent (checked with
+`docker image inspect`; a cold pull is ~35-40 s), then runs
+`kind create cluster --config /usr/share/pipen/kind.yaml` with
+`KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native` set. Extra args pass
+through to kind.
 
 kind forwards `KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER` into the node
 container. The node entrypoint applies it to the containerd
@@ -60,15 +59,20 @@ configuration at boot. The nested containerd then uses the `native`
 snapshotter. It is dir-based and makes no mounts. The pen rootfs is
 FUSE/virtiofs-backed.
 
-## Build (local)
+## Publish and build
+
+CI publishes the image to `ghcr.io/caktus/pipen-kind-node` (tag = the
+node k8s version) on merge to main, nightly, and manual dispatch
+(`.github/workflows/publish-kind-node.yml`). The pen pulls it
+anonymously, so the package is public.
+
+Local build:
 
 ```sh
-docker build -t pipen-kind-node:ho052 kind-node/
+docker build -t ghcr.io/caktus/pipen-kind-node:v1.32.2 kind-node/
 ```
 
-Load the image into a pen with `docker save` + `docker load`. Do not
-build inside a pen. The FUSE rootfs has no xattr support, so image
-build and commit break. See the hosted-llm HO-052 validation notes.
-
-The `ghcr.io/caktus/pipen-kind-node` name is reserved for future
-publication. Nothing is published yet.
+Do not build inside a pen. The FUSE rootfs has no xattr support, so
+image build and commit break. If egress from the pen degrades, keep the
+manual path as an escape hatch: build elsewhere, then
+`docker save` + `docker load` into the pen.

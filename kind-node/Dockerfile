@@ -13,7 +13,7 @@
 # /dev/fuse), so create the cluster with the upstream env override:
 #
 #   KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native \
-#     kind create cluster --name myenv --image pipen-kind-node:ho052
+#     kind create cluster --name myenv --image ghcr.io/caktus/pipen-kind-node:v1.32.2
 #
 # kind forwards the variable into the node container (`-e` in
 # pkg/cluster/internal/providers/docker/provision.go) and the node
@@ -43,6 +43,6 @@ RUN printf '%s\n' \
  && systemctl enable kmsg-fix.service
 
 # local build:
-#   docker build -t pipen-kind-node:ho052 -t ghcr.io/caktus/pipen-kind-node kind-node/
-# (the ghcr.io tag is the future publication name; no publication is
-# configured yet — the local tag is what the pen loads)
+#   docker build -t ghcr.io/caktus/pipen-kind-node:v1.32.2 kind-node/
+# CI publishes that tag (.github/workflows/publish-kind-node.yml); the
+# pen's pipen-kind wrapper pulls it on first use. See README.md.

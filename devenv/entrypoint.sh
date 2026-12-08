@@ -71,6 +71,16 @@ done
 shopt -u nullglob dotglob
 chown -R "${DEV_USER}:${DEV_USER}" "${DEV_HOME}"
 
+# linger for the dev user (the systemd logind marker file). The pen rootfs
+# resets on every pod recreation, so the marker is re-written at every
+# boot: the reset is the boundary, and enabling at each boot is the correct
+# semantics. logind watches the directory and picks the marker up within
+# ~2 s, so this needs no loginctl or dbus dependency and works under PID 1
+# systemd. With linger on, the dev user's systemd user instance (and its
+# services) survive an SSH disconnect.
+install -d /var/lib/systemd/linger
+touch "/var/lib/systemd/linger/${DEV_USER}"
+
 # Note: /opt/pi (pi's npm prefix) is world-writable in the image (see
 # Dockerfile) so the dev user can run `pi update` with no boot-time work —
 # a per-boot `chown -R /opt/pi` takes 10+ minutes on the virtiofs rootfs

@@ -1,0 +1,76 @@
+# Image publish for ghcr.io/caktus/pipen-kind-node (public package,
+# anonymous pull).
+#
+# On every merge to main, nightly, and on manual dispatch: build kind-node/
+# with no cache, compare the layer digests against the current tag, and
+# push only when the content changed. The tag is the node k8s version from
+# the lockstep table in kind-node/README.md, so bump the tag in the same
+# change as the node base. The pen's pipen-kind wrapper pulls the image on
+# first use, so the tag must exist before a pen boot needs it.
+#
+# No pull_request trigger: a PR run must not publish unmerged code.
+#
+# One-time setup: set the package visibility to public in the GitHub UI.
+# GitHub creates packages pushed this way as private by default, and the
+# pen pulls anonymously.
+
+name: publish-kind-node
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 4 * * *" # 04:30 UTC, offset from the dev image publish
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/caktus/pipen-kind-node
+      # the node k8s version; keep it in lockstep with kind-node/README.md
+      TAG: v1.32.2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the kind node image (no cache)
+        run: docker build --no-cache -t "$IMAGE:$TAG" kind-node/
+
+      - name: Compare layer digests against the current tag
+        run: |
+          new=$(docker inspect --format '{{join .RootFS.Layers "\n"}}' "$IMAGE:$TAG")
+          if docker pull -q "$IMAGE:$TAG"; then
+            cur=$(docker inspect --format '{{join .RootFS.Layers "\n"}}' "$IMAGE:$TAG")
+          else
+            cur=""
+            echo "no current ${IMAGE}:${TAG} (first run)"
+          fi
+          echo "---- built ----"; echo "$new"
+          echo "---- current ----"; echo "$cur"
+          if [ -n "$cur" ] && [ "$new" = "$cur" ]; then
+            echo "image unchanged; nothing to push"
+            echo "changed=false" >> "$GITHUB_ENV"
+          else
+            echo "changed=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Login to GHCR
+        if: env.changed == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the node version tag
+        if: env.changed == 'true'
+        run: docker push "$IMAGE:$TAG"
