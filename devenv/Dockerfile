@@ -102,6 +102,32 @@ RUN curl -fsSL https://releases.herdr.dev/app/install.sh | sh \
     && ln -sf herdr-core /usr/local/bin/hc \
     && /usr/local/bin/hc --version
 
+# kind + kubectl at the kind-node lockstep versions (the pipen-kind-node
+# base is kindest/node v1.32.2; the table in kind-node/README.md is bumped
+# with the node base) and the docker compose + buildx CLI plugins (the
+# stock docker.io package ships neither). The version checks at the end
+# fail the build if a pin breaks. Baking at build time also avoids the
+# measured virtiofs boot slowness: a per-boot install re-pays that cost on
+# every pod recreation (the /opt/pi note above).
+# Note: in-pen builds of non-empty diffs remain xattr-broken on the pen
+# class (re-verified 2026-12-08); build outside the pen and `docker load`
+# (docs/kata-pen-limits.md). buildx here is the current interface and
+# readiness for a host that fixes xattrs, not in-pen builds today.
+RUN curl -fsSL https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o /usr/local/bin/kind \
+    && curl -fsSL https://dl.k8s.io/release/v1.32.2/bin/linux/amd64/kubectl -o /usr/local/bin/kubectl \
+    && install -d /usr/libexec/docker/cli-plugins \
+    && curl -fsSL https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64 \
+        -o /usr/libexec/docker/cli-plugins/docker-buildx \
+    && curl -fsSL https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64 \
+        -o /usr/libexec/docker/cli-plugins/docker-compose \
+    && chmod 0755 /usr/local/bin/kind /usr/local/bin/kubectl \
+        /usr/libexec/docker/cli-plugins/docker-buildx \
+        /usr/libexec/docker/cli-plugins/docker-compose \
+    && kind --version \
+    && kubectl version --client \
+    && docker buildx version \
+    && docker compose version
+
 # dockerd storage: the kata guest's root (and thus /var/lib/docker) is
 # virtiofs, which cannot host an overlayfs upperdir — the default
 # overlayfs snapshotter fails every container start with

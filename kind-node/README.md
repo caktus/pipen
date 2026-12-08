@@ -22,10 +22,11 @@ Two kata-guest gaps stop stock `kindest/node` from booting in a pen
 | Component           | Version                                                                                                                       |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | base `kindest/node` | `v1.32.2`, digest `sha256:142f543559cc55d64e1ab9341df08e5ced84bd2e893736da8f51320f26f5950b` (pinned in the Dockerfile `FROM`) |
-| kind                | `0.27.0` (tested with the v1.32.2 node image)                                                                                 |
+| kind                | `0.33.0` (tested with the v1.32.2 node image)                                                                                 |
+| kubectl             | `v1.32.2` (the client matches the node's k8s 1.32)                                                                            |
 
-To update: bump the digest in `Dockerfile` (same tag) and the kind
-version together. Re-run the local kata validation.
+To update: bump the digest in `Dockerfile` (same tag), the kind version,
+and the kubectl version together. Re-run the local kata validation.
 
 ## Install kind and kubectl in the pen
 
