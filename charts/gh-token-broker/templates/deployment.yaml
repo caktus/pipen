@@ -29,10 +29,18 @@ spec:
 {{- end }}
     spec:
       serviceAccountName: gh-token-broker
+      # The broker sends no Authorization header, so it needs no token.
+      # The pod holds the GitHub App key, so it gets the least privilege.
+      automountServiceAccountToken: false
       containers:
         - name: broker
           image: {{ .Values.image | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
+          # runAsNonRoot stays out: the image is self-built and its user is unverified.
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
           ports:
             - name: http
               containerPort: {{ include "gh-token-broker.port" . }}

@@ -15,4 +15,6 @@ spec:
         - -O
         - "-"
         - "http://gh-token-broker:{{ include "gh-token-broker.port" . }}/healthz"
+  # The test does no cluster API calls, so it needs no token either.
+  automountServiceAccountToken: false
   restartPolicy: Never
