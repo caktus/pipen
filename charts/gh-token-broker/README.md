@@ -133,6 +133,16 @@ the hash and disables the config roll.
 
 ## Exchanging a token
 
+The default policy names the caller ServiceAccount `broker-test` in
+namespace `broker`. Create it once. You need it only for the caktus
+default policy:
+
+```sh
+kubectl create serviceaccount broker-test -n broker
+```
+
+Then mint a caller token and exchange it:
+
 ```sh
 TOK=$(kubectl create token broker-test -n broker \
   --audience <configured audience> --duration 10m)
@@ -146,8 +156,9 @@ curl -X POST http://gh-token-broker.<namespace>.svc:8080/token \
 ```
 
 The response is a GitHub App installation token scoped to the requested
-resource and the policy's grant. Tokens can be replayed until they expire.
-Keep `maxTokenLifetimeSeconds` low.
+resource and the policy's grant. It stays valid until it expires.
+`maxTokenLifetimeSeconds` caps the age of the caller token, the cluster
+ServiceAccount token you mint. Keep it low.
 
 ## Verifying a deploy
 
