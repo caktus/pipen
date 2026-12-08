@@ -146,5 +146,37 @@ curl -X POST http://gh-token-broker.<namespace>.svc:8080/token \
 ```
 
 The response is a GitHub App installation token scoped to the requested
-resource and the policy's grant. Tokens can be replayed until they expire;
-keep `maxTokenLifetimeSeconds` low.
+resource and the policy's grant. Tokens can be replayed until they expire.
+Keep `maxTokenLifetimeSeconds` low.
+
+## Verifying a deploy
+
+`helm test` only proves that the broker is alive. Its test pod does a GET
+on `/healthz`. It does not verify the token exchange or the policy.
+
+After installing, verify the exchange with the two checks from the PI-027
+runbook:
+
+1. In-policy check. Run the exchange from the
+   [Exchanging a token](#exchanging-a-token) section against a repository
+   the policy names. The broker answers with a GitHub App installation
+   token (PI-027 AC2).
+2. Out-of-policy check. Run the same command with a repository the policy
+   does not name:
+
+   ```sh
+   curl -X POST http://gh-token-broker.<namespace>.svc:8080/token \
+     --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+     --data-urlencode resource=repo:acme/other \
+     --data-urlencode scope=contents:read \
+     --data-urlencode subject_token="$TOK" \
+     --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token
+   ```
+
+   The broker answers `400` with
+   `{"error":"invalid_grant","error_description":"forbidden by policy"}`
+   (PI-027 AC3).
+
+CI runs lint and template only. The broker verifies its GitHub App at
+startup and will not start without a real App key, so CI cannot run the
+broker and cannot run a real exchange.
