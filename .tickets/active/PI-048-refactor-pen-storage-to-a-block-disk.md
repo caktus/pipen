@@ -2,8 +2,8 @@
 id: PI-048
 github_issue: 48
 github_url: https://github.com/caktus/pipen/issues/48
-last_synced: "2026-12-08T21:52:39.895943+00:00"
-synced_hash: d25a4eee82ecddd04a8717586e060d684aac97310b1a8912c0970da9fef059ce
+last_synced: "2026-12-08T21:58:37.006967+00:00"
+synced_hash: 5872b25d8697946b9b6274a661e05b563f738b552af59456695a20660d2b99c4
 title: Refactor pen storage to a block disk
 assignee: "@me"
 labels:
@@ -28,6 +28,7 @@ Pens run on virtiofs (image rootfs and the Filesystem-mode home PVC), which brea
 - [ ] Pen recreation keeps /home and previously pulled docker images without re-pull
 - [ ] An image pin bump updates the OS and baked tools while leaving /home and docker state intact
 - [ ] A stock kindest/node v1.35.x cluster comes up in a pen with no derivative image and no native-snapshotter config
+- [ ] A project adopting a newer cluster version (new kindest/node tag in its kind config) works efficiently: the image is pulled once and reused on subsequent pen boots without re-pull
 
 <!-- tickets:research -->
 
