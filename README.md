@@ -35,6 +35,9 @@ tailnet domain.
   namespace: Namespace, ServiceAccount, namespace-scoped Role/RoleBinding, a
   ServiceAccount token, and the ssh-key Secret. It also grants the operator
   per-namespace write access
+- `charts/gh-token-broker/` is a mini Helm chart. It installs the
+  in-cluster gh-token-broker service. That service swaps cluster
+  ServiceAccount tokens for scoped GitHub App installation tokens
 - `cli/` holds the developer CLI (`pipen.py`). It installs as the `pipen`
   command and manages only the Pen CR
 
@@ -361,9 +364,10 @@ uses `IfNotPresent` and runs the locally staged image instead of pulling.
 
 ### The chart repository (GitHub Pages)
 
-Both charts in `charts/` publish to the chart repository you add with
+All three charts in `charts/` publish to the chart repository you add with
 `helm repo add pipen https://caktus.github.io/pipen`:
-`pipen/dev-namespace` and `pipen/pipen-operator`. A GitHub Actions
+`pipen/dev-namespace`, `pipen/gh-token-broker`, and `pipen/pipen-operator`.
+A GitHub Actions
 workflow (`.github/workflows/publish-chart.yml`) runs chart-releaser on
 every merge to main. It creates a release for each new chart version and
 pushes the package and `index.yaml` to the `gh-pages` branch, which
