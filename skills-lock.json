@@ -16,6 +16,13 @@
       "skillPath": "skills/docker-build-strategies/SKILL.md",
       "computedHash": "a9cc5c3839d60ec8e7ca390292e1d4784bc69cf962413cb17364e7b5a46783e1"
     },
+    "draft-pr": {
+      "source": "caktus/skills",
+      "commit": "6ed32bc4775fc429d9b1ead29b29de8fe0d990ab",
+      "sourceType": "github",
+      "skillPath": "draft-pr/SKILL.md",
+      "computedHash": "08a391f86abd82cd54aa6e618423f1d8779103352247d45dfc025bf30dbd9e4d"
+    },
     "draft-tickets": {
       "source": "git@github.com:caktus/skills.git",
       "sourceUrl": "git@github.com:caktus/skills.git",
