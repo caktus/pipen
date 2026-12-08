@@ -8,7 +8,7 @@ Exchange a cluster ServiceAccount token for a GitHub token:
          --duration 10m
 
   2. POST it to the broker:
-       curl -X POST http://gh-token-broker.{{ .Values.namespace }}.svc:8080/token \
+       curl -X POST http://gh-token-broker.{{ .Values.namespace }}.svc:{{ include "gh-token-broker.port" . }}/token \
          --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
          --data-urlencode resource=repo:caktus/pipen \
          --data-urlencode scope=contents:read \

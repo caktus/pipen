@@ -14,5 +14,5 @@ spec:
         - -q
         - -O
         - "-"
-        - "http://gh-token-broker:8080/healthz"
+        - "http://gh-token-broker:{{ include "gh-token-broker.port" . }}/healthz"
   restartPolicy: Never

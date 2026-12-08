@@ -35,7 +35,8 @@ clusterCA: ""
 # .Values.githubApp (appId + fixed privateKeyPath).
 
 server:
-  # Must match the Service port (8080).
+  # HTTP listen address in the form :<port>. The containerPort, Service
+  # port, and the test and NOTES URLs all derive from this value.
   bind: ":8080"
   # Stable URL that identifies this broker. Used verbatim in its OAuth
   # metadata. Not resolved by the broker itself.

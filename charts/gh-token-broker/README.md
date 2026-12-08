@@ -84,7 +84,7 @@ helm test broker -n broker
 - Secret `gh-token-broker-cluster-ca` (key `ca.crt`, from value
   `clusterCA`)
 - Deployment `gh-token-broker` (one replica)
-- Service `gh-token-broker` (port 8080)
+- Service `gh-token-broker` (port from `server.bind`, 8080 by default)
 - Test hook pod `helm test`
 
 ## Values
@@ -98,7 +98,7 @@ helm test broker -n broker
 | `githubApp.existingSecret` | string | Secret holding the App private key (create it before installing).                                    |
 | `githubApp.secretKey`      | string | Key inside that Secret with the PEM key.                                                             |
 | `clusterCA`                | string | Cluster CA (PEM text) the broker uses to trust the API server. Required.                             |
-| `server.bind`              | string | Broker listen address. Must match the Service port (8080).                                           |
+| `server.bind`              | string | Broker listen address in the form `:<port>`. The container, Service, and test ports derive from it.  |
 | `server.issuer`            | string | Stable URL identifying this broker in its OAuth metadata.                                            |
 | `oidc.clockSkewSeconds`    | int    | Clock skew allowed on token time checks.                                                             |
 | `oidc.issuers`             | list   | Broker issuer entries, passed through to the config (see the broker's config.schema.json).           |

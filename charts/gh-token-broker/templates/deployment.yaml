@@ -35,7 +35,7 @@ spec:
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           ports:
             - name: http
-              containerPort: 8080
+              containerPort: {{ include "gh-token-broker.port" . }}
           # Go reads SSL_CERT_FILE for its root store. The bundle holds
           # the cluster CA, so the broker trusts the API server when it
           # does OIDC discovery of the cluster issuer.
