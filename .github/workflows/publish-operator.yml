@@ -3,8 +3,7 @@
 # On every merge to main, nightly, and on manual dispatch: build operator/
 # with no cache, compare the layer digests against the current :latest,
 # and push only when the content changed. Pushed tags:
-# YYYYMMDD and :latest. The workflow keeps the 14 newest
-# date tags and deletes the rest. See README.md (Admins, step 2).
+# YYYYMMDD and :latest. See README.md (Admins, step 2).
 #
 # No pull_request trigger: a PR run must not publish unmerged code.
 #
@@ -86,33 +85,3 @@ jobs:
           docker tag pipen-operator:candidate "${IMAGE}:latest"
           docker push "${IMAGE}:${tag}"
           docker push "${IMAGE}:latest"
-
-      - name: Prune date tags (keep the 14 newest)
-        if: env.changed == 'true'
-        run: |
-          # crane talks the registry API directly: list the tags, keep the
-          # 14 newest date tags, delete the rest. :latest never matches
-          # the date-tag pattern, so it is never pruned. The extracted
-          # binary sits in the working directory, which is not on PATH.
-          curl -fsSL \
-            "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz" \
-            | tar xz crane
-          crane="./crane"
-          test -x "$crane"
-          "$crane" auth login ghcr.io -u "${GITHUB_ACTOR}" -p "${GITHUB_TOKEN}"
-          "$crane" ls "${IMAGE}" \
-            | grep -E '^[0-9]{8}$' \
-            | sort -r \
-            | tail -n +15 \
-            | while read -r old; do
-                echo "deleting ${IMAGE}:${old}"
-                # GHCR refuses to delete an image index, and buildx pushes
-                # the tag as an index (the platform manifest plus a build
-                # attestation). Delete the child manifests first, then the
-                # tag. A plain manifest has no .manifests field, so the
-                # loop is a no-op for single-manifest tags.
-                for digest in $("$crane" manifest "${IMAGE}:${old}" | jq -r '(.manifests // [])[] | .digest'); do
-                  "$crane" delete "${IMAGE}@${digest}"
-                done
-                "$crane" delete "${IMAGE}:${old}"
-              done

@@ -287,8 +287,8 @@ UTC, and on manual dispatch (Actions tab). It pushes to the GHCR package
 `ghcr.io/caktus/pipen`. Tags are
 `YYYYMMDD-pi<pi-version>` (for example `20261121-pi1.6.0`) plus `latest`.
 The version part comes from the pi-dev the image actually carries. A new tag
-appears only when the image content changed. The workflow keeps the 14 newest
-date tags and deletes the rest.
+appears only when the image content changed. Date tags accumulate, because
+GHCR does not support manifest deletion.
 
 One-time setup: open the package page for `caktus/pipen` and set its
 visibility to **public**. GitHub creates packages pushed this way as private
@@ -307,7 +307,8 @@ The operator image is published to the GHCR package
 (`.github/workflows/publish-operator.yml`) on every merge to main, nightly
 at 04:00 UTC, and on manual dispatch (Actions tab). Tags are the UTC date
 (`YYYYMMDD`) plus `latest`. A new tag appears only when the image content
-changed. The workflow keeps the 14 newest date tags and deletes the rest.
+changed. Date tags accumulate, because GHCR does not support manifest
+deletion.
 The chart defaults to `ghcr.io/caktus/pipen-operator:latest`, so the
 install needs no `--set image`. The operator pod always pulls `latest`
 tags and uses `IfNotPresent` for pinned tags.
