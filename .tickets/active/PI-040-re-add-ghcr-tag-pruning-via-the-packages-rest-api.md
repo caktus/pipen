@@ -1,15 +1,15 @@
 ---
-id: PI-031
-github_issue: null
-github_url: null
-last_synced: null
-synced_hash: null
+id: PI-040
+github_issue: 40
+github_url: https://github.com/caktus/pipen/issues/40
+last_synced: '2026-12-08T01:40:23.053113+00:00'
+synced_hash: 0f92b29ee3bcf373b61948176527322c57aa816ba0e112bc6f9cef84577de688
 title: Re-add GHCR tag pruning via the packages REST API
 type: Feature
-assignee: "@me"
+assignee: '@me'
 labels:
-  - phase/draft
-  - priority/p3
+- priority/p3
+- phase/plan-ready
 context:
   relates_to: []
 ---
