@@ -1,7 +1,8 @@
-# Broker image (full reference). gh-token-broker publishes no upstream
-# image: build it from https://github.com/abinnovision/gh-token-broker,
-# stage it where the nodes can see it, and pin the reference here (or via
-# release_values).
+# Broker image (full reference). The upstream publishes no image. Build
+# it from https://github.com/abinnovision/gh-token-broker. Stage it where
+# the nodes can see it. Pin the reference here (or via release_values).
+# Tag each new build with a unique reference, not a shared tag like
+# :latest.
 image: "gh-token-broker:latest"
 
 # Pod image pull policy.
@@ -23,6 +24,9 @@ githubApp:
 # The cluster CA that signed the API server certificate, as PEM text.
 # The broker runs with SSL_CERT_FILE pointing at this bundle so it can
 # verify the cluster issuer's TLS. Required: the render fails without it.
+# The staged image must ship the public roots it needs for github.com,
+# because this bundle file does not replace the image's /etc/ssl/certs
+# directory store.
 clusterCA: ""
 
 # The broker's own config, rendered verbatim into ConfigMap
@@ -31,7 +35,8 @@ clusterCA: ""
 # .Values.githubApp (appId + fixed privateKeyPath).
 
 server:
-  # Must match the Service port (8080).
+  # HTTP listen address in the form :<port>. The containerPort, Service
+  # port, and the test and NOTES URLs all derive from this value.
   bind: ":8080"
   # Stable URL that identifies this broker. Used verbatim in its OAuth
   # metadata. Not resolved by the broker itself.
@@ -41,19 +46,19 @@ oidc:
   clockSkewSeconds: 60
   # The cluster issuer. Tokens from this issuer are verified against the
   # cluster's JWKS. The discovery document and JWKS must be reachable by
-  # the broker pod without credentials: the chart ships the
-  # system:unauthenticated binding for the two discovery paths, and the
-  # API server must run with --anonymous-auth=true (see README).
+  # the broker pod without credentials. The chart ships the
+  # system:unauthenticated binding for the two discovery paths. The API
+  # server must run with --anonymous-auth=true (see README).
   issuers:
     - name: cluster
       issuer: "https://kubernetes.default.svc"
       # Unique per deployment: the audience every caller token must carry
       # (mint with `kubectl create token <sa> -n <ns> --audience <this>`).
       audience: "https://gh-token-broker.example/broker"
-      # Claims policies may read. Only flat string/boolean claims work.
+      # Claims a policy can read. Only flat string/boolean claims work.
       claims:
         - sub
-      # Pinned before any policy runs: only the caller SA may exchange.
+      # Pinned before any policy runs: only the caller SA can exchange.
       require:
         sub:
           - "system:serviceaccount:broker:broker-test"
@@ -78,11 +83,12 @@ resources:
     cpu: 200m
     memory: 256Mi
 
-# Extra annotations to add to the broker pod. Use it to force a rollout that
-# the config checksum cannot see, e.g. after rotating the external App-key
-# Secret (the App key is mounted, not rendered by this chart): bump the
-# value and helm upgrade. Rendered after the computed checksum/config, so a
-# checksum/config key here overrides the hash and disables the config roll.
+# Extra annotations to add to the broker pod. Use it to force a rollout
+# the config checksum cannot see, for example after rotating the external
+# App-key Secret. The App key is mounted, not rendered by this chart.
+# Bump the value. Then run helm upgrade. The annotation map renders after
+# the computed checksum/config. A checksum/config key here overrides the
+# hash and disables the config roll.
 # Example:
 #   podAnnotations:
 #     gh-token-broker/app-key: "2026-01-01"

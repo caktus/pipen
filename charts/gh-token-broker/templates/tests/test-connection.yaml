@@ -8,11 +8,13 @@ metadata:
 spec:
   containers:
     - name: wget
-      image: busybox:1.36
+      image: registry.k8s.io/busybox:1.27
       command:
         - wget
         - -q
         - -O
         - "-"
-        - "http://gh-token-broker:8080/healthz"
+        - "http://gh-token-broker:{{ include "gh-token-broker.port" . }}/healthz"
+  # The test does no cluster API calls, so it needs no token either.
+  automountServiceAccountToken: false
   restartPolicy: Never

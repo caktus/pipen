@@ -1,19 +1,14 @@
 gh-token-broker is installed in namespace {{ .Values.namespace }}.
 
-Exchange a cluster ServiceAccount token for a GitHub token:
-
-  1. Mint a caller token with the configured audience:
-       kubectl create token broker-test -n <caller ns> \
-         --audience {{ (index .Values.oidc.issuers 0).audience }} \
-         --duration 10m
-
-  2. POST it to the broker:
-       curl -X POST http://gh-token-broker.{{ .Values.namespace }}.svc:8080/token \
-         --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
-         --data-urlencode resource=repo:caktus/pipen \
-         --data-urlencode scope=contents:read \
-         --data-urlencode subject_token=<token> \
-         --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:id_token
+To exchange a token, read the "Exchanging a token" section of the chart
+README (charts/gh-token-broker/README.md in the pipen repo):
+  https://github.com/caktus/pipen/blob/main/charts/gh-token-broker/README.md
 
 Remember: the API server must run with --anonymous-auth=true, or the
 broker cannot read the cluster discovery paths and exchanges fail.
+{{- if hasSuffix ":latest" .Values.image }}
+
+Warning: the image reference {{ .Values.image }} is mutable. The
+IfNotPresent pull policy will not re-pull it on nodes that already have
+it. Tag each new build with a unique reference.
+{{- end }}

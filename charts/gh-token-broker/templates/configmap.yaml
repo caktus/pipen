@@ -1,6 +1,12 @@
 # The broker config, rendered from values via the gh-token-broker.config
 # helper (see _helpers.tpl). It also feeds the checksum/config annotation on
 # the Deployment, so the pod rolls whenever this config changes.
+{{- if not .Values.githubApp.appId }}
+{{- fail "githubApp.appId is required: set a positive GitHub App id" }}
+{{- end }}
+{{- if not .Values.oidc.issuers }}
+{{- fail "oidc.issuers is required: list at least one issuer" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -108,13 +108,14 @@ jobs:
           print(f"{len(docs)} manifests OK: " + ", ".join(kinds))
           '
       - name: Lint the gh-token-broker chart
-        run: helm lint charts/gh-token-broker --set clusterCA=ci-checker-ca
+        run: helm lint charts/gh-token-broker --set clusterCA=ci-checker-ca --set githubApp.appId=1
       - name: Template the gh-token-broker chart and parse the rendered manifests
         run: |
           # clusterCA is required (templates/ca-secret.yaml fails without
           # it), so the render carries a fake PEM stand-in
           helm template ci-checker charts/gh-token-broker \
             --set clusterCA=ci-checker-ca \
+            --set githubApp.appId=1 \
             | python3 -c '
           import sys, yaml
           docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
