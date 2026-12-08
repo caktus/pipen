@@ -44,3 +44,4 @@ An adversarial security review (2026-11-21, all 18 pinned skills) found no malic
   Do not pipe its output through `tail` or another command. A pipe hides
   the exit code and lets a failure pass.
 - CI mirrors the checks in `.github/workflows/verify.yml`.
+- If pre-commit fails in CI, install the local hook first (`pre-commit install`), then reproduce the failure locally with `pre-commit run --all-files` before you fix it.
