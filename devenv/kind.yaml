@@ -1,0 +1,13 @@
+# Shipped default kind config for kata pens. Used by
+# /usr/local/bin/pipen-kind, which sets
+# KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native before calling kind.
+#
+# Minimal form, validated on a live pen on 2026-12-08 (PI-044): only the
+# pinned node image. No containerd or kubeadm patches. A restricted host
+# may need extra flags (SystemdCgroup false, cgroups-per-qos false, a
+# /dev/kmsg extraMount, a pinned older node); see docs/kata-pen-limits.md.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: ghcr.io/caktus/pipen-kind-node:v1.32.2

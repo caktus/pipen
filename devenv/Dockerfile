@@ -140,11 +140,13 @@ COPY docker-daemon.json /etc/docker/daemon.json
 COPY entrypoint.sh /usr/local/bin/pipen-entrypoint
 COPY pipen-boot /usr/local/bin/pipen-boot
 COPY pipen-env-import /usr/local/bin/pipen-env-import
+COPY kind.yaml /usr/share/pipen/kind.yaml
+COPY pipen-kind /usr/local/bin/pipen-kind
 COPY pen-env-import.service /etc/systemd/system/pen-env-import.service
 COPY pen-setup.service /etc/systemd/system/pen-setup.service
 COPY docker.service.d/override.conf /etc/systemd/system/docker.service.d/override.conf
 COPY ssh.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf
-RUN chmod 0755 /usr/local/bin/pipen-entrypoint /usr/local/bin/pipen-boot /usr/local/bin/pipen-env-import \
+RUN chmod 0755 /usr/local/bin/pipen-entrypoint /usr/local/bin/pipen-boot /usr/local/bin/pipen-env-import /usr/local/bin/pipen-kind \
     && ln -sf /dev/null /etc/systemd/system/systemd-modules-load.service \
     # classic daemon sshd (persistent process), not socket-activated:
     # the pen is reached over the L4 service and `pgrep -x sshd` is the
