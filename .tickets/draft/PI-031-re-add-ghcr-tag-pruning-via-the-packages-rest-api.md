@@ -6,17 +6,17 @@ last_synced: null
 synced_hash: null
 title: Re-add GHCR tag pruning via the packages REST API
 type: Feature
-assignee: '@me'
+assignee: "@me"
 labels:
-- phase/draft
-- priority/p3
+  - phase/draft
+  - priority/p3
 context:
   relates_to: []
 ---
 
 As a maintainer of the pipen images, I want the publish workflows to delete old date-tagged versions through the GitHub packages REST API, so that date tags do not accumulate forever on GHCR.
 
-The registry-API prune steps were removed in #38 because GHCR does not implement manifest deletion. Date tags now accumulate on both public packages. The GitHub docs confirm a supported path: a workflow that publishes a package holds the package admin role and can delete package *versions* through the REST API.
+The registry-API prune steps were removed in #38 because GHCR does not implement manifest deletion. Date tags now accumulate on both public packages. The GitHub docs confirm a supported path: a workflow that publishes a package holds the package admin role and can delete package _versions_ through the REST API.
 
 ### To Do
 
@@ -30,11 +30,12 @@ The registry-API prune steps were removed in #38 because GHCR does not implement
 - [ ] The workflow headers and the README state the keep-14 retention again
 
 <!-- tickets:research -->
+
 Findings from the December 2026 CI failures (publish and publish-operator on main, plus the branch runs for #36 and #38).
 
 - **GHCR's registry (distribution) API has no DELETE.** Every DELETE -- tag, image index, and plain manifest -- returns `UNSUPPORTED: The operation is unsupported.`, even with a token that pushed successfully seconds earlier (run 47954106370: child-manifest delete `sha256:8037fb...` on `ghcr.io/caktus/pipen-operator`). DELETE is optional in the registry HTTP API v2 spec, and GHCR does not implement it. No crane-based prune can ever work.
 - **Date tags point at an OCI image index, not a plain manifest**: buildx pushes the platform manifest plus a build attestation (verified by anonymous manifest GET on `20261123` in both packages). This was a red herring: the UNSUPPORTED error is not index-specific.
-- **The supported delete path is the GitHub packages REST API** (docs: *Deleting and restoring a package*):
+- **The supported delete path is the GitHub packages REST API** (docs: _Deleting and restoring a package_):
   - `GET /orgs/caktus/packages/container/<name>/versions` (paginated; each version has `id` and `metadata.container.tags`).
   - `DELETE /orgs/caktus/packages/container/<name>/versions/<id>` (returns 202, asynchronous).
   - Public packages: a version may be deleted if it has fewer than 5,000 downloads. Our internal images are far below that.
@@ -46,6 +47,7 @@ Findings from the December 2026 CI failures (publish and publish-operator on mai
 Sources: docs.github.com/en/packages/learn-github-packages/deleting-and-restoring-a-package, live registry manifest GETs, CI run logs 47938605762, 47937412001, 47954106370, 47954106454.
 
 <!-- tickets:approaches -->
+
 Options considered for old-tag cleanup on GHCR:
 
 - **crane DELETE via the registry API** -- dead end. GHCR does not implement DELETE (see research).
@@ -54,6 +56,7 @@ Options considered for old-tag cleanup on GHCR:
 - **REST version delete in the publish workflow (recommended)** -- the only supported automated path. About 30 lines of curl and jq per workflow. The 30-day restore window limits the damage of a bug, and the step runs only on changed pushes, so it exercises the delete path rarely and predictably.
 
 <!-- tickets:plan -->
+
 1. In `.github/workflows/publish.yml` and `.github/workflows/publish-operator.yml`, after "Push the date tag and latest" (same `if: env.changed == 'true'`), add a "Prune date tags (keep the 14 newest)" step that:
    - Sets `pkg="${IMAGE##*/}"` and paginates `GET https://api.github.com/orgs/caktus/packages/container/${pkg}/versions?per_page=100&page=N` with `Authorization: Bearer ${GITHUB_TOKEN}` and `Accept: application/vnd.github+json`, appending each page to a temp file until a page returns fewer than 100 items.
    - Selects with jq over the slurped pages (`add // []`): per version, the max of `(.metadata.container.tags // [])[]` matching `^[0-9]{8}`; drop versions without one; `sort_by(.tag) | reverse`; `.[14:]`; print `<tag> <id>` per line.
