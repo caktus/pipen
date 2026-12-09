@@ -957,3 +957,28 @@ jobs:
           kubectl -n env-ci get service ci-smoke 2>/dev/null \
             && { echo "service ci-smoke still present" >&2; exit 1; }
           kubectl -n env-ci get pvc ci-smoke-persist
+      - name: Dump the cluster state on failure
+        if: failure()
+        run: |
+          # Diagnostic dump for flaky failures: the pause/resume steps
+          # only print the pen phase, and a stuck sandbox condition (the
+          # 2026-12-09 run 48229560732: TTL never re-stamped after
+          # resume) is invisible without the sandbox spec and the two
+          # controllers' logs. Read the output in the failed step's log
+          # section below it
+          set +e
+          echo "=== pen status ==="
+          kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status}' 2>&1; echo
+          echo "=== sandbox spec and conditions ==="
+          kubectl -n env-ci get sandbox env-ci-smoke -o yaml 2>&1
+          echo "=== pod ==="
+          kubectl -n env-ci get pod env-ci-smoke -o wide 2>&1
+          echo "=== pvc ==="
+          kubectl -n env-ci get pvc ci-smoke-persist 2>&1
+          echo "=== operator logs (tail 60) ==="
+          kubectl -n pipen logs deploy/pipen-operator --tail=60 2>&1
+          echo "=== agent-sandbox controller logs (tail 60) ==="
+          kubectl -n agent-sandbox-system logs deploy/agent-sandbox-controller --tail=60 2>&1
+          echo "=== operator and controller pod state ==="
+          kubectl -n pipen get pods 2>&1
+          kubectl -n agent-sandbox-system get pods 2>&1
