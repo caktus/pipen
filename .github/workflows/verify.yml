@@ -910,6 +910,13 @@ jobs:
           kubectl -n env-ci get pvc ci-smoke-persist
       - name: Resume restarts the pod and resets the TTL
         run: |
+          # Wait a couple of seconds before resuming. shutdownAt is
+          # second-granular, and the TTL was re-stamped by the credentials
+          # step's pod recreation (any suspend->running flip re-stamps it),
+          # possibly in the same second this step read SHUTDOWN_BEFORE_PAUSE
+          # (flaky run 48301213089: both stamps 13:26:37, after == before).
+          # A 2 s margin puts the resume re-stamp in a strictly later second.
+          sleep 2
           kubectl -n env-ci patch pen ci-smoke \
             --type merge -p '{"spec":{"paused":false}}'
           before=$(date --date="$SHUTDOWN_BEFORE_PAUSE" +%s)
