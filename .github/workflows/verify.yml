@@ -340,6 +340,64 @@ jobs:
             || { echo "key ssh landed in $home, want /home/probe" >&2; exit 1; }
           echo "key ssh OK: landed in $home"
           docker stop pipen-probe3 >/dev/null
+      - name: Boot probe with a block disk
+        run: |
+          # one 512M loop device stands in for the kata virtio-blk device.
+          # Two boots on the same device: boot 1 formats it (xfs) and
+          # mounts it, boot 2 must see the same filesystem (uuid), the
+          # same /home content, and must not reformat. The runc probes
+          # above keep running without a device: the entrypoint then warns
+          # and skips the persist setup
+          work="$RUNNER_TEMP/probe6"
+          mkdir -p "$work/secret" "$work/config"
+          printf 'ssh-ed25519 AAAACIKEY probe\n' > "$work/secret/authorized_keys"
+          disk="$work/persist.img"
+          truncate -s 512M "$disk"
+          loop=$(sudo losetup -f --show "$disk")
+          run_probe() {
+            docker run -d --name "$1" --privileged --device "$loop:/dev/persist" \
+              -e DEV_USER=probe \
+              -v "$work/secret":/run/pipen/secret \
+              -v "$work/config":/run/pipen/config \
+              pipen-dev:ci
+            for i in $(seq 1 60); do
+              docker exec "$1" pgrep -x sshd >/dev/null 2>&1 && break
+              sleep 2
+            done
+            docker exec "$1" pgrep -x sshd \
+              || { docker logs "$1" >&2; echo "$1: sshd not running" >&2; exit 1; }
+            [ "$(docker exec "$1" cat /proc/1/comm)" = "systemd" ] \
+              || { echo "$1: PID 1 is not systemd" >&2; exit 1; }
+            [ "$(docker exec "$1" systemctl is-active pen-setup.service)" = "active" ] \
+              || { docker exec "$1" journalctl -u pen-setup.service >&2; exit 1; }
+          }
+          run_probe pipen-probe6a
+          # the three state paths are one xfs block device (a check that
+          # passes on the ephemeral rootfs too is not a check: the source
+          # must be a device)
+          sources=$(docker exec pipen-probe6a sh -c 'df --output=source /home /var/lib/docker /var/lib/containerd | tail -3 | sort -u')
+          [ "$(printf '%s\n' "$sources" | wc -l)" = "1" ] \
+            || { echo "state paths are not all on one device: $sources" >&2; exit 1; }
+          case "$sources" in
+            /dev/*) ;;
+            *) echo "state paths are not on a block device: $sources" >&2; exit 1 ;;
+          esac
+          docker exec pipen-probe6a sh -c 'blkid -o value -s TYPE /dev/persist' | grep -qx xfs \
+            || { echo "/dev/persist is not xfs" >&2; exit 1; }
+          uuid1=$(docker exec pipen-probe6a sh -c 'blkid -o value -s UUID /dev/persist')
+          [ -n "$uuid1" ] || { echo "no xfs uuid on /dev/persist" >&2; exit 1; }
+          # the dev home is on the disk
+          docker exec pipen-probe6a sh -c 'touch /home/probe/persist-marker && sync'
+          docker stop pipen-probe6a >/dev/null
+          run_probe pipen-probe6b
+          uuid2=$(docker exec pipen-probe6b sh -c 'blkid -o value -s UUID /dev/persist')
+          [ "$uuid1" = "$uuid2" ] \
+            || { echo "filesystem was reformatted (uuid $uuid1 -> $uuid2)" >&2; exit 1; }
+          docker exec pipen-probe6b test -f /home/probe/persist-marker \
+            || { echo "/home did not survive a restart" >&2; exit 1; }
+          echo "block disk boot OK (xfs, persists, no reformat)"
+          docker stop pipen-probe6b >/dev/null
+          sudo losetup -d "$loop"
       - name: Boot probe with the skel dotfiles
         run: |
           # the entrypoint seeds the /etc/skel dotfiles into the dev home,
@@ -500,7 +558,7 @@ jobs:
           # best effort: a probe that failed early leaves no container or
           # volume behind, so ignore the errors
           docker rm -f pipen-probe1 pipen-probe2a pipen-probe2b pipen-probe3 \
-            pipen-probe4a pipen-probe4b pipen-probe5 \
+            pipen-probe4a pipen-probe4b pipen-probe5 pipen-probe6a pipen-probe6b \
             >/dev/null 2>&1 || true
           docker volume rm pipen-probe1-home pipen-probe2-home pipen-probe3-home \
             pipen-probe4-home pipen-probe5-home \

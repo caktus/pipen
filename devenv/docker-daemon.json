@@ -1,5 +1,3 @@
 {
-  "features": { "containerd-snapshotter": true },
-  "storage-driver": "native",
-  "exec-opts": [ "native.cgroupdriver=systemd" ]
+  "features": { "containerd-snapshotter": true }
 }

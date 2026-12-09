@@ -24,13 +24,67 @@
 # does not pass to services; pen-env-import.service copies it into the
 # manager environment before this unit runs (see pen-setup.service).
 #
-# /home is the per-env mayastor-2 PVC: the dev user's home lives there and
-# survives pod recreation. Everything else (incl. dockerd's /var/lib/docker
-# data-root) is the ephemeral kata rootfs — see README.md.
+# /home, /var/lib/docker and /var/lib/containerd live on the per-pen block
+# disk (xfs) the pod exposes at /dev/persist; this script formats it once,
+# mounts it at /persist and bind-mounts the three state paths (below).
+# Everything else (OS, tools, /etc) is the ephemeral kata rootfs and resets
+# on every pod recreation — see README.md.
 set -euo pipefail
 
 : "${DEV_USER:?DEV_USER env is required}"
 DEV_HOME="/home/${DEV_USER}"
+
+# --- persist block disk (the PVC the pod exposes at /dev/persist) ---------
+# The image owns software; this disk owns /home, /var/lib/docker and
+# /var/lib/containerd. Format once (xfs), never reformat, grow when the
+# provisioner caught up, bind the three state paths onto their rootfs
+# locations. The mounts key on the /dev/persist path, not a UUID: the
+# kata guest runs no udev, so /dev/disk/by-uuid does not exist. The path
+# is recreated by k8s at every boot and always names this pen's PVC.
+# Absent device (the CI runc probes): warn and skip, and the state paths
+# stay on the ephemeral rootfs.
+PERSIST_DEV=/dev/persist
+if [ -b "${PERSIST_DEV}" ]; then
+    fs_type="$(blkid -o value -s TYPE "${PERSIST_DEV}" || true)"
+    case "${fs_type}" in
+        "")
+            # No filesystem at all: first boot. mkfs.xfs -f is safe because
+            # the device carries no data.
+            mkfs.xfs -f "${PERSIST_DEV}"
+            ;;
+        xfs) ;;
+        *)
+            # A foreign filesystem is a provisioning error. Refuse instead
+            # of destroying it; a failed mount unit then keeps the daemons
+            # down rather than silently using the rootfs.
+            echo "fatal: ${PERSIST_DEV} carries filesystem '${fs_type}', want xfs; refusing to reformat" >&2
+            exit 1
+            ;;
+    esac
+    # The mounts are plain mount(2) calls, not systemd units: a .mount unit
+    # with What=/dev/persist pulls in the implicit dev-persist.device unit,
+    # which can never become ready without udev (kata guests and the CI
+    # probes run none), and directory sources are not bind-mounted
+    # unambiguously either. Ordering is carried by pen-setup.service, which
+    # docker, containerd and ssh all run After=.
+    install -d /persist /home /var/lib/docker /var/lib/containerd
+    mount -t xfs "${PERSIST_DEV}" /persist
+    install -d /persist/home /persist/docker /persist/containerd
+    mount --bind /persist/home /home
+    mount --bind /persist/docker /var/lib/docker
+    mount --bind /persist/containerd /var/lib/containerd
+    # Grow to the provisioned size. A no-op when already at size; the
+    # operator's PVC size patch lands here on the next boot.
+    xfs_growfs /persist
+    echo "persist disk ready (xfs, grown to size)"
+else
+    echo "warning: ${PERSIST_DEV} absent; /home, /var/lib/docker and /var/lib/containerd are the ephemeral rootfs"
+fi
+
+# The kata guest has no /dev/kmsg; the kind node's kubelet (a docker
+# container in the guest) needs it. mknod 1:11 is allowed in the
+# privileged guest; a no-op where /dev/kmsg already exists.
+test -e /dev/kmsg || mknod /dev/kmsg c 1 11
 
 # --- dev user (uid 1000) + persistent home on the /home PVC -----------------
 # -M (no skel copy): /home is the mounted volume, so create the home dir

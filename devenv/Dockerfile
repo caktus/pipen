@@ -16,13 +16,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 # openssh-server (key-only ssh endpoint) + sudo (the setup service grants
 # the dev user passwordless sudo) + systemd (PID 1: the pen boots like a
 # small machine — the bootstrap is a oneshot service, dockerd and sshd are
-# services, see pen-setup.service). Unpinned on purpose: a dev toolchain
-# image tracks distro current (hadolint DL3008 suppressed below).
+# services, see pen-setup.service) + xfsprogs (the entrypoint formats and
+# grows the per-pen persist block disk, /dev/persist). Unpinned on purpose:
+# a dev toolchain image tracks distro current (hadolint DL3008 suppressed
+# below).
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git curl build-essential htop docker.io direnv npm unzip \
-        openssh-server sudo ca-certificates \
+        openssh-server sudo ca-certificates xfsprogs \
         systemd systemd-sysv dbus dbus-user-session \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -128,14 +130,11 @@ RUN curl -fsSL https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o /usr/loca
     && docker buildx version \
     && docker compose version
 
-# dockerd storage: the kata guest's root (and thus /var/lib/docker) is
-# virtiofs, which cannot host an overlayfs upperdir — the default
-# overlayfs snapshotter fails every container start with
-# "mount overlay ... invalid argument". The native snapshotter is
-# directory-based (no mounts), so it works on virtiofs.
-# native.cgroupdriver is pinned to systemd: systemd is PID 1 in the pen,
-# and the systemd driver gives every container its own scope under
-# system.slice with a delegable cgroup v2 tree.
+# dockerd storage: the docker image store is the containerd store
+# (containerd-snapshotter feature). With the per-pen block disk,
+# /var/lib/containerd is xfs, so containerd uses the overlayfs snapshotter
+# and needs no storage driver pin. Without the device (CI runc probes)
+# containerd falls back to the native snapshotter on its own.
 COPY docker-daemon.json /etc/docker/daemon.json
 COPY entrypoint.sh /usr/local/bin/pipen-entrypoint
 COPY pipen-boot /usr/local/bin/pipen-boot
@@ -145,8 +144,10 @@ COPY pipen-kind /usr/local/bin/pipen-kind
 COPY pen-env-import.service /etc/systemd/system/pen-env-import.service
 COPY pen-setup.service /etc/systemd/system/pen-setup.service
 COPY docker.service.d/override.conf /etc/systemd/system/docker.service.d/override.conf
+COPY containerd.service.d/override.conf /etc/systemd/system/containerd.service.d/override.conf
 COPY ssh.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf
 RUN chmod 0755 /usr/local/bin/pipen-entrypoint /usr/local/bin/pipen-boot /usr/local/bin/pipen-env-import /usr/local/bin/pipen-kind \
+    && chmod 0644 /etc/systemd/system/docker.service.d/override.conf /etc/systemd/system/containerd.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf \
     && ln -sf /dev/null /etc/systemd/system/systemd-modules-load.service \
     # classic daemon sshd (persistent process), not socket-activated:
     # the pen is reached over the L4 service and `pgrep -x sshd` is the
