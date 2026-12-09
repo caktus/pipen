@@ -884,10 +884,6 @@ class ConfigCommandTest(unittest.TestCase):
         self.assertIn("remove", err.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DownTest(unittest.TestCase):
     def test_down_prints_the_persist_pvc_names(self):
         api = FakeApi([(200, {})])
@@ -899,3 +895,7 @@ class DownTest(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("PVC tobias-smoke-persist (and its data) remains", text)
         self.assertIn("delete pvc tobias-smoke-persist", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

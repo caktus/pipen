@@ -55,8 +55,10 @@ if [ -b "${PERSIST_DEV}" ]; then
         xfs) ;;
         *)
             # A foreign filesystem is a provisioning error. Refuse instead
-            # of destroying it; a failed mount unit then keeps the daemons
-            # down rather than silently using the rootfs.
+            # of destroying it. pen-setup then fails; the daemons still
+            # start (they want, not require, pen-setup) and the pen can
+            # report Ready while ssh is a black hole — check
+            # `systemctl status pen-setup` inside the pen.
             echo "fatal: ${PERSIST_DEV} carries filesystem '${fs_type}', want xfs; refusing to reformat" >&2
             exit 1
             ;;
@@ -68,7 +70,13 @@ if [ -b "${PERSIST_DEV}" ]; then
     # unambiguously either. Ordering is carried by pen-setup.service, which
     # docker, containerd and ssh all run After=.
     install -d /persist /home /var/lib/docker /var/lib/containerd
-    mount -t xfs "${PERSIST_DEV}" /persist
+    mount -t xfs "${PERSIST_DEV}" /persist || {
+        # A fresh-but-incomplete xfs (a crash mid-mkfs on first boot) or a
+        # damaged disk lands here. Refusing is the safe call: deleting the
+        # pen's -persist PVC reformats the disk on the next boot.
+        echo "fatal: cannot mount ${PERSIST_DEV} as xfs; the disk may be partially formatted or corrupt; delete the pen's -persist PVC to reformat" >&2
+        exit 1
+    }
     install -d /persist/home /persist/docker /persist/containerd
     mount --bind /persist/home /home
     mount --bind /persist/docker /var/lib/docker
@@ -86,7 +94,7 @@ fi
 # privileged guest; a no-op where /dev/kmsg already exists.
 test -e /dev/kmsg || mknod /dev/kmsg c 1 11
 
-# --- dev user (uid 1000) + persistent home on the /home PVC -----------------
+# --- dev user (uid 1000) + persistent home on the persist disk -------------
 # -M (no skel copy): /home is the mounted volume, so create the home dir
 # explicitly instead of letting useradd guess.
 # (install -d, not mkdir -p -m: with -p the mode applies to the deepest dir
@@ -264,7 +272,7 @@ chown "${DEV_USER}:${DEV_USER}" "${DEV_HOME}/.bashrc"
 # The image bakes one static host-key set (ssh-keygen -A, under /etc/ssh on
 # the ephemeral kata rootfs), so every env presents the same key and
 # host-key verification cannot tell envs apart. On first boot, generate a
-# set for this env on the /home PVC (which survives pod recreation), then
+# set for this env on the persist disk (which survives pod recreation), then
 # copy it onto the /etc/ssh/ssh_host_*_key paths before sshd starts. The
 # base sshd_config leaves the HostKey lines commented out, so sshd loads
 # exactly those paths. The env shows its own key from its first boot and

@@ -28,7 +28,8 @@ config:
   # Node selector: the only nodes that can attach the block volume. Empty
   # (default): pens can attach the block PVC to any node.
   nodeSelector: {}
-  # Home PVC storage class. Empty (default): the cluster's default
+  # Persist PVC storage class. Must support Block volumes and volume
+  # expansion for disk resizes. Empty (default): the cluster's default
   # StorageClass applies.
   storageClass: ""
   # Annotations on every pen Service (tailscale L4 exposure). The

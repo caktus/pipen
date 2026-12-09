@@ -138,7 +138,7 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.fail(ctx, pen, fmt.Sprintf("invalid ephemeralStorage %q: %v", ephemeral, err))
 	}
 
-	growing, err := r.ensurePVC(ctx, pen, diskQty, cfg)
+	growing, persistPVC, err := r.ensurePVC(ctx, pen, diskQty, cfg)
 	if err != nil {
 		return r.fail(ctx, pen, err.Error())
 	}
@@ -155,6 +155,14 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 	}
 	if err := r.ensureNetworkPolicy(ctx, pen, cfg); err != nil {
 		return r.fail(ctx, pen, err.Error())
+	}
+
+	// A not-bound persist PVC names itself in the status: a
+	// Block-incapable storage class leaves the claim Pending forever and
+	// the pod stuck behind a generic sandbox message.
+	if persistPVC != nil && persistPVC.Status.Phase != corev1.ClaimBound {
+		msg := fmt.Sprintf("persist PVC %s is not bound (its storage class may not provision block volumes); check its events", persistPVC.Name)
+		return r.status(ctx, pen, v1alpha1.PhaseCreating, false, "", "", msg)
 	}
 
 	// Read sandbox status
@@ -248,18 +256,42 @@ func (r *Reconciler) objectExists(ctx context.Context, key types.NamespacedName,
 	return err == nil
 }
 
-func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size resource.Quantity, cfg config.Config) (bool, error) {
+// templateHasPersistVolume reports whether a stored pod spec carries
+// the persist block volume. Pens whose template predates the block disk
+// keep their Filesystem home volume; they have no persist volume.
+func templateHasPersistVolume(spec *corev1.PodSpec) bool {
+	for i := range spec.Volumes {
+		if spec.Volumes[i].Name == "persist" {
+			return true
+		}
+	}
+	return false
+}
+
+// ensurePVC ensures the pen's -persist Block PVC matches the pen and
+// returns it (nil while it does not exist). A pen whose stored sandbox
+// template predates the block disk is left alone: its home lives on the
+// old Filesystem -home PVC, and provisioning a -persist claim for it
+// would sit Pending forever on a filesystem-only storage class.
+// Recreating the pen migrates it to the block disk.
+func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size resource.Quantity, cfg config.Config) (bool, *corev1.PersistentVolumeClaim, error) {
 	key := types.NamespacedName{Name: pen.Name + "-persist", Namespace: pen.Namespace}
 	pvc := &corev1.PersistentVolumeClaim{}
 	if err := r.Reader.Get(ctx, key, pvc); err == nil {
 		// A pen that pins no disk size keeps the provisioned size. The
 		// config default feeds pens created afterwards only.
 		if pen.Spec.DiskSize == "" {
-			return false, nil
+			return false, pvc, nil
 		}
-		return r.convergePVCSize(ctx, pvc, size)
+		growing, err := r.convergePVCSize(ctx, pvc, size)
+		return growing, pvc, err
 	} else if !apierrors.IsNotFound(err) {
-		return false, err
+		return false, nil, err
+	}
+	sbx := &v1beta1.Sandbox{}
+	if r.Reader.Get(ctx, types.NamespacedName{Name: podName(pen.Name), Namespace: pen.Namespace}, sbx) == nil &&
+		!templateHasPersistVolume(&sbx.Spec.PodTemplate.Spec) {
+		return false, nil, nil
 	}
 	sclass := cfg.StorageClass
 	var storageClassNamePtr *string
@@ -283,9 +315,9 @@ func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size reso
 		},
 	}
 	if err := r.Client.Create(ctx, pvc); err != nil {
-		return false, fmt.Errorf("create pvc %s: %w", key.Name, err)
+		return false, nil, fmt.Errorf("create pvc %s: %w", key.Name, err)
 	}
-	return false, nil
+	return false, pvc, nil
 }
 
 // convergePVCSize moves an existing persist block PVC to the desired size and
@@ -325,6 +357,9 @@ func (r *Reconciler) convergePVCSize(ctx context.Context, pvc *corev1.Persistent
 // passes wait for the capacity to catch up and fail when the stamp is
 // older than diskExpandStallTimeout.
 func (r *Reconciler) growPVC(ctx context.Context, pvc *corev1.PersistentVolumeClaim, size resource.Quantity) (bool, error) {
+	if pvc.Status.Phase != corev1.ClaimBound {
+		return false, fmt.Errorf("disk resize refused: persist PVC %s is not bound (its storage class may not provision block volumes)", pvc.Name)
+	}
 	specSize := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
 	if specSize.Cmp(size) == 0 {
 		// The size patch is in flight: watch the stamp.

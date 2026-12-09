@@ -44,7 +44,7 @@ tailnet domain.
 ## What a pen gives you
 
 - A pod with 4 CPU and 8 GiB memory. It runs on nodes that can attach the
-  home volume
+  persist disk
 - Ubuntu 26.04 with the standard dev toolchain: `git curl build-essential htop
 docker.io direnv npm unzip`, uv, fnm, Node 24, and
   `@earendil-works/pi-coding-agent` (`pi`)
@@ -61,15 +61,16 @@ docker.io direnv npm unzip`, uv, fnm, Node 24, and
   MagicDNS hostname. The operator can add a suffix, for example
   `<dev>-<name>-1`. The CLI always prints the hostname that the operator
   assigned
-- Pause. `pipen pause <name>` stops the pen pod and keeps the Pen, the home
-  PVC, and the tailnet hostname. `pipen resume <name>` starts the pod again
-  with a fresh TTL
+- Pause. `pipen pause <name>` stops the pen pod and keeps the Pen, the
+  persist PVC, and the tailnet hostname. `pipen resume <name>` starts the
+  pod again with a fresh TTL
 - Resize. `pipen resize <name> --cpu 8 --memory 16Gi --size 20Gi` changes the
-  pen's CPU, memory, or home size. Pass only the flags that change. A CPU or
+  pen's CPU, memory, or disk size. Pass only the flags that change. A CPU or
   memory change restarts the pen pod with the new size. The pen passes
   through the Suspended phase and comes back with a fresh TTL, like a
-  resume. A home size change grows the PVC in place, and the home data
-  stays. The home size can only grow. A smaller `--size` is refused
+  resume. A disk size change grows the PVC in place, and the data stays.
+  The disk inside the pen reaches the new size on the next pen restart. The
+  disk size can only grow. A smaller `--size` is refused
 - Auto shutdown after the window. A TTL (a time limit, for example `8h`)
   shuts the pen down when the window ends. Set one per pen with
   `pipen up --ttl 8h`, or set the operator default
@@ -117,7 +118,7 @@ An admin bootstraps you once (see Admins) and gives you the
    pipen ssh myenv         # or: ssh <you>@<hostname> (hostname printed by up)
    pipen pause myenv       # stop the pod; the Pen, PVC and hostname stay
    pipen resume myenv      # start a paused pen again; the TTL starts fresh
-   pipen resize myenv      # change cpu, memory or home size
+   pipen resize myenv      # change cpu, memory or disk size
    pipen ls                # pens: phase, TTL, node, hostname
    pipen logs myenv        # pod console logs (journalctl in the pen for service logs)
    pipen down myenv        # deletes the Pen; the Sandbox, pod, Service and egress policy go (when egress is on), the PVC survives
@@ -148,9 +149,15 @@ An admin bootstraps you once (see Admins) and gives you the
   you install inside a pen vanish on every pod recreation, and an image
   pin bump updates the OS and the baked tools. Re-running `up` restores
   your home, your docker state, and your pulled images
-- An admin wipes the home data for a pen (see Admins). `pipen down` never
+- An admin wipes the disk data for a pen (see Admins). `pipen down` never
   touches the PVC. The role for your token holds no pvc delete. That role is
   enforced when the cluster runs `--authorization-mode=RBAC`
+- A broken persist disk (partially formatted after a crash, or a storage
+  class that cannot provision Block volumes) stops the pen's setup while
+  the daemons still start, so the pen can report Ready while ssh is a
+  black hole. Inside the pen, `systemctl status pen-setup` says why. A
+  stuck `persist PVC <name>-persist is not bound` in the pen status means
+  the storage class does not support Block volumes
 
 ### ssh host keys
 
@@ -342,7 +349,7 @@ This creates, in namespace `pipen`:
 - A cluster-scoped READ-ONLY ClusterRole/RoleBinding on pens, namespaces
   and storageclasses, and the leader-election Role in `pipen`
 - The ConfigMap `pipen-operator-config` with the cluster shape: default
-  image, home size, cpu/memory, node selector, storage class, tailscale
+  image, disk size, cpu/memory, node selector, storage class, tailscale
   Service annotations, tailnet domain, default TTL, egress hosts. Change it (or the chart values) and
   the operator picks it up. Existing pens keep their specs; the change
   applies to pens created afterwards
@@ -547,14 +554,14 @@ to tell which toolchain made a pen.
 3. Delete `.pipen-<dev>.yaml`
 4. The persist block PVCs (and their data) go with the namespace when
    you delete it. Run `kubectl delete ns env-<dev>`. This deletes the
-   home data. Any `~/.litellm_key` file left on a pen home goes with it.
+   disk data. Any `~/.litellm_key` file left on a pen home goes with it.
    The key is inert
    once revoked server-side
 
-### Wipe the home data for one pen
+### Wipe the disk data for one pen
 
 ```sh
-kubectl -n env-<dev> delete pvc <pen>-home     # frees the home volume
+kubectl -n env-<dev> delete pvc <pen>-persist  # frees the pen's disk
 ```
 
 ## Capacity

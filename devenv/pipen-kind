@@ -7,4 +7,8 @@
 # the pen's persistent block disk, so the pull happens once per image:
 # subsequent boots reuse the stored image without re-pulling.
 set -euo pipefail
+# The shipped kind config extraMounts /dev/kmsg into the node. The entrypoint
+# mknod's it; if it is missing here, kind would fail deep inside node boot
+# with a bind-mount error. Fail fast with the cause instead.
+test -e /dev/kmsg || { echo "pipen-kind: /dev/kmsg is missing (the pen entrypoint mknod did not run?)" >&2; exit 1; }
 exec kind create cluster --config /usr/share/pipen/kind.yaml "$@"

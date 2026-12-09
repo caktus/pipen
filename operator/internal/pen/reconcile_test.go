@@ -1759,6 +1759,7 @@ func persistPVC(size, capacity, scName string) *corev1.PersistentVolumeClaim {
 		},
 	}
 	if capacity != "" {
+		pvc.Status.Phase = corev1.ClaimBound
 		pvc.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: mustQty(capacity)}
 	}
 	if scName != "" {
@@ -2002,6 +2003,7 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 		pen := newPen()
 		pen.Spec.DiskSize = "20Gi"
 		pvc := persistPVC("20Gi", "", "mayastor-2") // capacity empty: not provisioned yet
+		pvc.Status.Phase = corev1.ClaimBound
 		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 		c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 		before := getPersistPVC(t, c)
@@ -2024,7 +2026,9 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 	t.Run("stale stamp fails", func(t *testing.T) {
 		pen := newPen()
 		pen.Spec.DiskSize = "20Gi"
-		pvc := persistPVC("20Gi", "", "mayastor-2") // capacity empty: the grow never bound
+		// capacity empty: the grow is bound but never provisioned
+		pvc := persistPVC("20Gi", "", "mayastor-2")
+		pvc.Status.Phase = corev1.ClaimBound
 		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 		c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 		// six minutes after the stamp: past the five-minute stall timeout
@@ -2070,6 +2074,7 @@ func TestHomeGrowUsesSpecSizeWhenCapacityEmpty(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
 	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimBound
 	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnce(t, c)
 	got := getPersistPVC(t, c)
@@ -2384,5 +2389,106 @@ func TestCredentialsAndResourcesDivergeInOneReconcile(t *testing.T) {
 	again := getSandbox(t, c)
 	if again.ResourceVersion != got.ResourceVersion {
 		t.Errorf("sandbox updated on second pass: resourceVersion %q, want %q", again.ResourceVersion, got.ResourceVersion)
+	}
+}
+
+// --- Review fixes: legacy templates and unbound claims ---
+
+// legacyTemplateSandbox builds a sandbox stored by the pre-block-disk
+// operator: an env container with the Filesystem -home volume and no
+// persist volume or device.
+func legacyTemplateSandbox(ttl string, shutdownTime *metav1.Time) *v1beta1.Sandbox {
+	sb := sandboxWithTTL(ttl, shutdownTime)
+	sb.Spec.PodTemplate.Spec = corev1.PodSpec{
+		Containers: []corev1.Container{{
+			Name:         "env",
+			VolumeMounts: []corev1.VolumeMount{{Name: "home", MountPath: "/home"}},
+		}},
+		Volumes: []corev1.Volume{{
+			Name: "home",
+			VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+					ClaimName: penName + "-home",
+				},
+			},
+		}},
+	}
+	return sb
+}
+
+// TestReconcileLegacyTemplateDoesNotCreatePersistPVC: a sandbox stored by
+// the pre-block-disk operator keeps its old template, and the operator
+// provisions no -persist PVC for it. The pen keeps running on the old
+// home PVC until the user recreates it.
+func TestReconcileLegacyTemplateDoesNotCreatePersistPVC(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := legacyTemplateSandbox("1h", &oldTime)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	pvc := &corev1.PersistentVolumeClaim{}
+	err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-persist", Namespace: devNS}, pvc)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("-persist PVC created for a legacy-template pen: %v", err)
+	}
+	got := getSandbox(t, c)
+	for _, vol := range got.Spec.PodTemplate.Spec.Volumes {
+		if vol.Name == "persist" {
+			t.Error("persist volume added to the legacy template")
+		}
+	}
+}
+
+// TestReconcileUnboundPersistPVCNamesTheClaim: while the -persist PVC is
+// not bound, the pen stays Creating and the status message names the
+// claim. A Block-incapable storage class leaves the claim Pending
+// forever, so the user needs the name to find it.
+func TestReconcileUnboundPersistPVCNamesTheClaim(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseCreating {
+		t.Errorf("phase = %q, want Creating", gotPen.Status.Phase)
+	}
+	if !strings.Contains(gotPen.Status.Message, penName+"-persist") ||
+		!strings.Contains(gotPen.Status.Message, "not bound") {
+		t.Errorf("message = %q, want it to name the unbound -persist PVC", gotPen.Status.Message)
+	}
+}
+
+// TestDiskGrowRefusesAnUnboundClaim: resizing the disk while the -persist
+// PVC is not bound fails the pen with a message that names the cause,
+// instead of stamping a grow that can never finish.
+func TestDiskGrowRefusesAnUnboundClaim(t *testing.T) {
+	pen := newPen()
+	pen.Spec.DiskSize = "20Gi"
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseFailed {
+		t.Errorf("phase = %q, want Failed", gotPen.Status.Phase)
+	}
+	if !strings.Contains(gotPen.Status.Message, "not bound") {
+		t.Errorf("message = %q, want it to say the PVC is not bound", gotPen.Status.Message)
+	}
+	if got := getPersistPVC(t, c); got.Annotations[diskExpandAnnotationKey] != "" {
+		t.Errorf("expand stamp set on an unbound claim: %q", got.Annotations[diskExpandAnnotationKey])
 	}
 }
