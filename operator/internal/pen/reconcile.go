@@ -157,14 +157,6 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.fail(ctx, pen, err.Error())
 	}
 
-	// A not-bound persist PVC names itself in the status: a
-	// Block-incapable storage class leaves the claim Pending forever and
-	// the pod stuck behind a generic sandbox message.
-	if persistPVC != nil && persistPVC.Status.Phase != corev1.ClaimBound {
-		msg := fmt.Sprintf("persist PVC %s is not bound (its storage class may not provision block volumes); check its events", persistPVC.Name)
-		return r.status(ctx, pen, v1alpha1.PhaseCreating, false, "", "", msg)
-	}
-
 	// Read sandbox status
 	sandbox := &v1beta1.Sandbox{}
 	if err := r.Reader.Get(ctx, types.NamespacedName{Name: podName(pen.Name), Namespace: pen.Namespace}, sandbox); err != nil {
@@ -176,6 +168,16 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		pen.Status.ShutdownAt = sandbox.Spec.ShutdownTime
 	} else {
 		pen.Status.ShutdownAt = nil
+	}
+
+	// A not-bound persist PVC names itself in the status: a
+	// Block-incapable storage class leaves the claim Pending forever and
+	// the pod stuck behind a generic sandbox message. After the shutdown
+	// mirror, so a stuck pen still shows its TTL. Paused pens are exempt:
+	// their state is the Suspended condition, not the PVC.
+	if !pen.Spec.Paused && persistPVC != nil && persistPVC.Status.Phase != corev1.ClaimBound {
+		msg := fmt.Sprintf("persist PVC %s is not bound (its storage class may not provision block volumes); check its events", persistPVC.Name)
+		return r.status(ctx, pen, v1alpha1.PhaseCreating, false, "", "", msg)
 	}
 
 	// Map sandbox conditions to pen status

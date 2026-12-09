@@ -2464,6 +2464,9 @@ func TestReconcileUnboundPersistPVCNamesTheClaim(t *testing.T) {
 		!strings.Contains(gotPen.Status.Message, "not bound") {
 		t.Errorf("message = %q, want it to name the unbound -persist PVC", gotPen.Status.Message)
 	}
+	if gotPen.Status.ShutdownAt == nil {
+		t.Error("shutdownAt not mirrored while the PVC is not bound (the CLI renders the TTL from it)")
+	}
 }
 
 // TestDiskGrowRefusesAnUnboundClaim: resizing the disk while the -persist
@@ -2490,5 +2493,28 @@ func TestDiskGrowRefusesAnUnboundClaim(t *testing.T) {
 	}
 	if got := getPersistPVC(t, c); got.Annotations[diskExpandAnnotationKey] != "" {
 		t.Errorf("expand stamp set on an unbound claim: %q", got.Annotations[diskExpandAnnotationKey])
+	}
+}
+
+// TestPausedPenWithUnboundPVCStillReportsSuspended: the unbound-PVC
+// status must not mask the pause state. A paused pen whose -persist PVC
+// never binds reports Suspended from the sandbox condition, not
+// Creating.
+func TestPausedPenWithUnboundPVCStillReportsSuspended(t *testing.T) {
+	pen := newPen()
+	pen.Spec.Paused = true
+	sb := suspendedSandbox()
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	objs := []client.Object{ownedNS(t, devNS), pen, sb, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseSuspended {
+		t.Errorf("phase = %q, want Suspended", gotPen.Status.Phase)
+	}
+	if strings.Contains(gotPen.Status.Message, "not bound") {
+		t.Errorf("message = %q, want the suspended message, not the unbound-PVC one", gotPen.Status.Message)
 	}
 }

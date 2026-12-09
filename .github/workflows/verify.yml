@@ -609,33 +609,6 @@ jobs:
           reclaimPolicy: Delete
           volumeBindingMode: WaitForFirstConsumer
           EOF
-      - name: Create the static block volume for the pen
-        run: |
-          # local-path provisions Filesystem-mode PVs only (verified in its
-          # source: VolumeMode pinned to Filesystem), so a Block PVC can
-          # never bind in the e2e cluster. The e2e binds a static Block PV
-          # instead: a sparse file on the kind node, hostPath File. A real
-          # cluster provisions the Block PVC through its storage class
-          kind exec e2e-control-plane -- sh -c 'mkdir -p /var/local-path-provisioner && truncate -s 1Gi /var/local-path-provisioner/ci-smoke-persist'
-          cat <<'EOF' | kubectl apply -f -
-          apiVersion: v1
-          kind: PersistentVolume
-          metadata:
-            name: ci-smoke-persist
-          spec:
-            capacity:
-              storage: 1Gi
-            accessModes: [ReadWriteOnce]
-            volumeMode: Block
-            persistentVolumeReclaimPolicy: Retain
-            storageClassName: expandable
-            claimRef:
-              namespace: env-ci
-              name: ci-smoke-persist
-            hostPath:
-              path: /var/local-path-provisioner/ci-smoke-persist
-              type: File
-          EOF
       - name: Build the operator image
         run: docker build -t pipen-operator:e2e operator/
       - name: Load the operator image into kind
@@ -769,18 +742,45 @@ jobs:
           kubectl -n env-ci get service ci-smoke
           kubectl -n env-ci get sandbox env-ci-smoke
           kubectl -n env-ci get pod env-ci-smoke
-          # the PVC is Block mode (local-path cannot provision it, so the
-          # static PV bound it) and the pen pod exposes it as a raw device:
-          # this is also the live proof that the agent-sandbox Sandbox CR
-          # accepts a Block-mode volume (PI-048 To Do)
+          # The e2e cluster cannot provision Block volumes: local-path
+          # (the kind provisioner) is Filesystem-only, and k8s 1.35 has no
+          # in-tree block PV source. The PVC therefore stays Pending, and
+          # the pen stays Creating with a message that names the PVC. The
+          # assertions below prove the operator's block wiring against a
+          # real API server and the live proof that the agent-sandbox
+          # Sandbox CR accepts a Block-mode volume and a pod
+          # volumeDevices entry (PI-048 To Do). In-pen disk behavior
+          # (format, mount, grow, persistence) is proven by the boot probe
+          # job, which gives the pen image a real loop device. A follow-up
+          # ticket restores the Ready-pen steps (pause, resume, resize,
+          # ingress) when the e2e cluster gets a Block-capable CSI driver
           mode=$(kubectl -n env-ci get pvc ci-smoke-persist -o jsonpath='{.spec.volumeMode}')
           [ "$mode" = "Block" ] || { echo "pvc volumeMode = $mode, want Block" >&2; exit 1; }
+          sc=$(kubectl -n env-ci get pvc ci-smoke-persist -o jsonpath='{.spec.storageClassName}')
+          [ "$sc" = "expandable" ] || { echo "pvc storageClassName = $sc, want expandable" >&2; exit 1; }
           devpath=$(kubectl -n env-ci get pod env-ci-smoke \
             -o jsonpath='{.spec.containers[0].volumeDevices[?(@.name=="persist")].devicePath}')
           [ "$devpath" = "/dev/persist" ] \
             || { echo "persist devicePath = ${devpath:-absent}, want /dev/persist" >&2; exit 1; }
-      - name: The pod is ready
-        run: kubectl -n env-ci wait --for=condition=Ready pod/env-ci-smoke --timeout=180s
+      - name: The pen names the unbound persist PVC
+        run: |
+          # A Block-incapable storage class leaves the PVC Pending and the
+          # pen Creating forever. The pen status must name the stuck PVC,
+          # not a generic sandbox message
+          phase=""
+          msg=""
+          for i in $(seq 1 30); do
+            phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
+            msg=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.message}')
+            case "$msg" in *"not bound"*) break ;; esac
+            sleep 2
+          done
+          [ "$phase" = "Creating" ] || { echo "pen phase = $phase, want Creating" >&2; exit 1; }
+          echo "pen status: $msg"
+          echo "$msg" | grep -q "ci-smoke-persist" \
+            || { echo "pen message does not name the PVC" >&2; exit 1; }
+          echo "$msg" | grep -q "not bound" \
+            || { echo "pen message does not say the PVC is not bound" >&2; exit 1; }
       - name: The pod spec sets DEV_USER to the dev name
         run: |
           # the operator sets DEV_USER to the pipen.dev/owner label value
@@ -830,164 +830,15 @@ jobs:
           echo "DNS from env-ci OK"
           kubectl -n env-ci delete pod np-listener --wait=false
           kubectl -n default delete pod np-client --wait=false
-      - name: Ready via the patched loadBalancer ingress
-        run: |
-          # kind runs no Tailscale operator, so the tailnet hostname is
-          # simulated through the Service status subresource (the main
-          # resource drops client status writes); the reconciler reports
-          # the ingress hostname it reads
-          kubectl -n env-ci patch service ci-smoke --subresource status --type merge \
-            -p '{"status":{"loadBalancer":{"ingress":[{"hostname":"ci-smoke.ts.e2e"}]}}}'
-          phase=""
-          for i in $(seq 1 60); do
-            phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
-            [ "$phase" = "Ready" ] && break
-            sleep 2
-          done
-          [ "$phase" = "Ready" ] || { echo "pen phase = $phase, want Ready" >&2; exit 1; }
-          hostname=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.hostname}')
-          [ "$hostname" = "ci-smoke.ts.e2e" ] \
-            || { echo "pen hostname = $hostname, want ci-smoke.ts.e2e" >&2; exit 1; }
-          image=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.image}')
-          [ "$image" = "registry.k8s.io/pause:3.10" ] \
-            || { echo "pen image = $image, want registry.k8s.io/pause:3.10" >&2; exit 1; }
-          echo "pen Ready at $hostname"
-      - name: Write a resize marker into the persist block PVC
-        run: |
-          # The pen pod runs the pause image, which has no shell, so the
-          # marker is written by a privileged busybox pod that takes the
-          # raw block device (volumeDevices), formats it once (ext4; the
-          # fs type is irrelevant to the persistence assertion) and writes
-          # the marker on it. RWO is fine: kind is one node
-          cat <<'EOF' | kubectl apply -f -
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: resize-marker
-            namespace: env-ci
-          spec:
-            restartPolicy: Never
-            containers:
-              - name: marker
-                image: registry.k8s.io/busybox:1.27
-                securityContext:
-                  privileged: true
-                command: [sh, -c, 'if ! mount /dev/persist /mnt 2>/dev/null; then mkfs.ext4 -F /dev/persist >/dev/null && mount /dev/persist /mnt; fi; touch /mnt/resize-marker']
-                volumeDevices:
-                  - name: persist
-                    devicePath: /dev/persist
-            volumes:
-              - name: persist
-                persistentVolumeClaim:
-                  claimName: ci-smoke-persist
-          EOF
-          exit_code=""
-          for i in $(seq 1 60); do
-            exit_code=$(kubectl -n env-ci get pod resize-marker \
-              -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' \
-              2>/dev/null || true)
-            [ -n "$exit_code" ] && break
-            sleep 2
-          done
-          [ "$exit_code" = "0" ] \
-            || { kubectl -n env-ci get pod resize-marker -o yaml; echo "marker write exit code = ${exit_code:-not finished}, want 0" >&2; exit 1; }
-          kubectl -n env-ci delete pod resize-marker --wait=false
-      - name: Resize the pen with the CLI
-        run: |
-          # The e2e defaults are 100m / 128Mi / 1Gi (set by the operator
-          # chart install above); the resize doubles the cpu and memory.
-          # The resize does not change the disk size: the kind cluster
-          # provisions through rancher.io/local-path, which does not
-          # implement volume expansion, so a live grow can never finish
-          # in this job. The expansion logic (the SC check, the PVC
-          # patch, the stall timeout) is unit-tested. See the PI-019 To
-          # Do: assert a live grow when CI runs a provisioner that can
-          # expand. The job still creates the expandable class and the
-          # chart install points the operator at it, so the operator
-          # runs against a named StorageClass like a real install
-          # Record the pod uid first: the CLI can report Ready before
-          # the operator starts the resize (its poll sees the stale
-          # status), so the next step waits for a pod with a new uid
-          uid=$(kubectl -n env-ci get pod env-ci-smoke -o jsonpath='{.metadata.uid}')
-          [ -n "$uid" ] || { echo "pod env-ci-smoke not found" >&2; exit 1; }
-          echo "RESIZE_POD_UID=$uid" >> "$GITHUB_ENV"
-          # The CLI reads a flat config file (api_base, namespace,
-          # dev_user, token) instead of a kubeconfig. The server comes
-          # from the kind kubeconfig, the token from the dev kubeconfig.
-          # The CLI is stdlib-only python, so no install step is needed
-          server=$(kind get kubeconfig --name e2e | grep -oE 'https://127\.0\.0\.1:[0-9]+' | head -1)
-          [ -n "$server" ] || { echo "kind cluster server not found in the kubeconfig" >&2; exit 1; }
-          token=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["users"][0]["user"]["token"])' "$DEV_KUBECONFIG")
-          [ -n "$token" ] || { echo "dev token not found in $DEV_KUBECONFIG" >&2; exit 1; }
-          python3 cli/pipen.py config --out "$RUNNER_TEMP/pipen-e2e.yaml" \
-            --api-base "$server" \
-            --namespace env-ci \
-            --dev-user ci \
-            --token "$token"
-          # The generated file must carry cli_version. The CLI unit
-          # tests cover the optional --image, --operator-version,
-          # --chart-version flags
-          grep -q '^cli_version: ' "$RUNNER_TEMP/pipen-e2e.yaml" \
-            || { echo "config has no cli_version" >&2; exit 1; }
-          PIPEN_CONFIG="$RUNNER_TEMP/pipen-e2e.yaml" \
-            python3 cli/pipen.py resize ci-smoke \
-            --cpu 200m --memory 256Mi --timeout 300
-      - name: The resize restarts the pod with the new resources
-        run: |
-          # The new pod is built from the updated sandbox template, so
-          # once a pod with a new uid is Ready, one resource read is
-          # enough
-          uid=""
-          for i in $(seq 1 30); do
-            uid=$(kubectl -n env-ci get pod env-ci-smoke \
-              -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
-            if [ -n "$uid" ] && [ "$uid" != "$RESIZE_POD_UID" ] \
-              && kubectl -n env-ci get pod env-ci-smoke \
-                -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' \
-                | grep -q True; then
-              break
-            fi
-            sleep 10
-          done
-          [ -n "$uid" ] && [ "$uid" != "$RESIZE_POD_UID" ] \
-            || { echo "pod not recreated (uid = ${uid:-absent}, before = $RESIZE_POD_UID)" >&2; exit 1; }
-          kubectl -n env-ci wait --for=condition=Ready pod/env-ci-smoke --timeout=180s
-          cpu=$(kubectl -n env-ci get pod env-ci-smoke \
-            -o jsonpath='{.spec.containers[0].resources.requests.cpu}')
-          [ "$cpu" = "200m" ] || { echo "pod cpu = $cpu, want 200m" >&2; exit 1; }
-          mem=$(kubectl -n env-ci get pod env-ci-smoke \
-            -o jsonpath='{.spec.containers[0].resources.requests.memory}')
-          [ "$mem" = "256Mi" ] || { echo "pod memory = $mem, want 256Mi" >&2; exit 1; }
-          # the apiserver serializes the recognized resource under its
-          # short name, like the cpu and memory reads above
-          ephem=$(kubectl -n env-ci get pod env-ci-smoke \
-            -o json | python3 -c 'import sys, json; print(json.load(sys.stdin)["spec"]["containers"][0]["resources"]["limits"].get("ephemeral-storage", "absent"))')
-          if [ "$ephem" != "1Gi" ]; then
-            # Localize where the limit was lost: pod spec, the stored
-            # sandbox template, the operator config, and the operator image
-            echo "pod resources: $(kubectl -n env-ci get pod env-ci-smoke -o jsonpath='{.spec.containers[0].resources}')"
-            echo "sandbox template resources: $(kubectl -n env-ci get sandbox env-ci-smoke -o jsonpath='{.spec.podTemplate.spec.containers[0].resources}')"
-            echo "operator config: $(kubectl -n pipen get cm pipen-operator-config -o jsonpath='{.data}')"
-            echo "operator image: $(kubectl -n pipen get deploy pipen-operator -o jsonpath='{.spec.template.spec.containers[0].image}')"
-            echo "pod ephemeral-storage = $ephem, want 1Gi" >&2
-            exit 1
-          fi
-      - name: The pen is Ready again after the resize
-        run: |
-          phase=""
-          for i in $(seq 1 30); do
-            phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
-            [ "$phase" = "Ready" ] && break
-            sleep 2
-          done
-          [ "$phase" = "Ready" ] || { echo "pen phase = $phase, want Ready" >&2; exit 1; }
       - name: The credentials annotation mounts the secret
         run: |
           # Both calls run with the dev kubeconfig. The secret create
           # proves the dev Role's secrets grant. The pen patch proves the
-          # dev Role's pens patch grant. The annotation change restarts
-          # the pod through the convergence cycle, so the wait below
-          # looks for a pod with a new uid
+          # dev Role's pens patch grant. The annotation change rewrites the
+          # sandbox template, so the pod is recreated. The e2e pen never
+          # becomes Ready (its PVC cannot bind in this cluster), so the
+          # wait below stops when a pod with a new uid exists; the spec
+          # assertions read the recreated pod's spec
           uid=$(kubectl -n env-ci get pod env-ci-smoke -o jsonpath='{.metadata.uid}')
           [ -n "$uid" ] || { echo "pod env-ci-smoke not found" >&2; exit 1; }
           kubectl --kubeconfig "$DEV_KUBECONFIG" -n env-ci create secret generic \
@@ -998,17 +849,13 @@ jobs:
           for i in $(seq 1 30); do
             new_uid=$(kubectl -n env-ci get pod env-ci-smoke \
               -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
-            if [ -n "$new_uid" ] && [ "$new_uid" != "$uid" ] \
-              && kubectl -n env-ci get pod env-ci-smoke \
-                -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' \
-                | grep -q True; then
+            if [ -n "$new_uid" ] && [ "$new_uid" != "$uid" ]; then
               break
             fi
             sleep 10
           done
           [ -n "$new_uid" ] && [ "$new_uid" != "$uid" ] \
             || { echo "pod not recreated (uid = ${new_uid:-absent}, before = $uid)" >&2; exit 1; }
-          kubectl -n env-ci wait --for=condition=Ready pod/env-ci-smoke --timeout=180s
           vol_secret=$(kubectl -n env-ci get pod env-ci-smoke \
             -o jsonpath='{.spec.volumes[?(@.name=="dev-credentials")].secret.secretName}')
           [ "$vol_secret" = "pen-creds" ] \
@@ -1021,51 +868,11 @@ jobs:
             -o jsonpath='{.spec.containers[0].volumeMounts[?(@.name=="dev-credentials")].readOnly}')
           [ "$read_only" = "true" ] \
             || { echo "dev-credentials mount readOnly = ${read_only:-absent}, want true" >&2; exit 1; }
-          phase=""
-          for i in $(seq 1 30); do
-            phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
-            [ "$phase" = "Ready" ] && break
-            sleep 2
-          done
-          [ "$phase" = "Ready" ] || { echo "pen phase = $phase, want Ready" >&2; exit 1; }
-      - name: The marker file survived the resize
-        run: |
-          # The pause image has no shell, so the check runs in a
-          # privileged busybox pod that takes the raw block device and
-          # mounts the existing filesystem, like the write step
-          cat <<'EOF' | kubectl apply -f -
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: resize-marker-check
-            namespace: env-ci
-          spec:
-            restartPolicy: Never
-            containers:
-              - name: check
-                image: registry.k8s.io/busybox:1.27
-                securityContext:
-                  privileged: true
-                command: [sh, -c, 'if ! mount /dev/persist /mnt 2>/dev/null; then mkfs.ext4 -F /dev/persist >/dev/null && mount /dev/persist /mnt; fi; test -f /mnt/resize-marker']
-                volumeDevices:
-                  - name: persist
-                    devicePath: /dev/persist
-            volumes:
-              - name: persist
-                persistentVolumeClaim:
-                  claimName: ci-smoke-persist
-          EOF
-          exit_code=""
-          for i in $(seq 1 60); do
-            exit_code=$(kubectl -n env-ci get pod resize-marker-check \
-              -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' \
-              2>/dev/null || true)
-            [ -n "$exit_code" ] && break
-            sleep 2
-          done
-          [ "$exit_code" = "0" ] \
-            || { kubectl -n env-ci get pod resize-marker-check -o yaml; echo "marker check exit code = ${exit_code:-not finished}, want 0 (marker file missing?)" >&2; exit 1; }
-          kubectl -n env-ci delete pod resize-marker-check --wait=false
+          # the pen is still held back by the unbound PVC, with the PVC
+          # named in the status
+          msg=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.message}')
+          echo "$msg" | grep -q "ci-smoke-persist is not bound" \
+            || { echo "pen message = $msg, want the unbound PVC named" >&2; exit 1; }
       - name: Pause removes the pod and keeps the Service and PVC
         run: |
           shutdown_before_pause=$(kubectl -n env-ci get pen ci-smoke \
@@ -1096,7 +903,7 @@ jobs:
             || { echo "sandbox operatingMode = $mode, want Suspended" >&2; exit 1; }
           kubectl -n env-ci get service ci-smoke
           kubectl -n env-ci get pvc ci-smoke-persist
-      - name: Resume restores Ready and resets the TTL
+      - name: Resume restarts the pod and resets the TTL
         run: |
           kubectl -n env-ci patch pen ci-smoke \
             --type merge -p '{"spec":{"paused":false}}'
@@ -1107,7 +914,10 @@ jobs:
           for i in $(seq 1 60); do
             phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
             shutdown_at=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.shutdownAt}')
-            if [ "$phase" = "Ready" ] && [ -n "$shutdown_at" ]; then
+            # the pen comes back to Creating (the PVC still cannot bind)
+            # with a fresh shutdown time and a recreated pod
+            if [ "$phase" = "Creating" ] && [ -n "$shutdown_at" ] \
+              && kubectl -n env-ci get pod env-ci-smoke >/dev/null 2>&1; then
               after=$(date --date="$shutdown_at" +%s)
               if [ "$after" -gt "$before" ]; then
                 fresh=true
@@ -1117,16 +927,12 @@ jobs:
             sleep 2
           done
           [ "$fresh" = "true" ] \
-            || { echo "pen phase = $phase, shutdownAt = $shutdown_at; want Ready and a time after $SHUTDOWN_BEFORE_PAUSE" >&2; exit 1; }
-          kubectl -n env-ci wait --for=condition=Ready pod/env-ci-smoke --timeout=180s
-          hostname=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.hostname}')
-          [ "$hostname" = "ci-smoke.ts.e2e" ] \
-            || { echo "pen hostname = $hostname, want ci-smoke.ts.e2e" >&2; exit 1; }
-          echo "pen Ready again at $hostname with shutdownAt $shutdown_at"
+            || { echo "pen phase = $phase, shutdownAt = $shutdown_at; want Creating and a time after $SHUTDOWN_BEFORE_PAUSE" >&2; exit 1; }
+          echo "pen back in Creating with shutdownAt $shutdown_at"
       - name: Down removes the Pen, Sandbox and Pod but leaves the PVC
         run: |
           # the Sandbox, pod and Service are owned by the Pen and are
-          # garbage-collected with it; the home PVC is deliberately not
+          # garbage-collected with it; the persist PVC is deliberately not
           # owned, so the dev's data survives a pen deletion
           kubectl --kubeconfig "$DEV_KUBECONFIG" -n env-ci delete pen ci-smoke --wait=false
           for i in $(seq 1 60); do
