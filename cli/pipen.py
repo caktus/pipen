@@ -20,8 +20,8 @@ Verbs:
                 with the new size. The disk grows. A shrink is refused.
   ssh <name>   Resolve the hostname from Pen status and ssh in.
   down <name>  Delete the Pen. The operator's garbage collection removes
-               the pod and Service; the home PVC and its data remain
-               (admin wipe: kubectl -n <ns> delete pvc <name>-home).
+               the pod and Service; the persist block PVC and its data
+               remain (admin wipe: kubectl -n <ns> delete pvc <name>-persist).
   ls           List Pens in the dev namespace (phase/TTL/node/hostname).
   logs <name>  Stream the env pod logs.
   config       Write the CLI config file (admin bootstrap; refuses to
@@ -468,8 +468,10 @@ def cmd_down(args, cfg, api) -> int:
     # 404 = already gone (an external delete, or a second `down`)
     if status not in (200, 202, 404):
         die(f"pen delete failed: HTTP {status} {body}")
-    print(f"pipen: env {env} down. PVC {env}-home (and its data) remains in ns {ns}.")
-    print(f"pipen: admin data wipe: kubectl -n {ns} delete pvc {env}-home")
+    print(
+        f"pipen: env {env} down. PVC {env}-persist (and its data) remains in ns {ns}."
+    )
+    print(f"pipen: admin data wipe: kubectl -n {ns} delete pvc {env}-persist")
     return 0
 
 

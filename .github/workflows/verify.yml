@@ -557,6 +557,33 @@ jobs:
           reclaimPolicy: Delete
           volumeBindingMode: WaitForFirstConsumer
           EOF
+      - name: Create the static block volume for the pen
+        run: |
+          # local-path provisions Filesystem-mode PVs only (verified in its
+          # source: VolumeMode pinned to Filesystem), so a Block PVC can
+          # never bind in the e2e cluster. The e2e binds a static Block PV
+          # instead: a sparse file on the kind node, hostPath File. A real
+          # cluster provisions the Block PVC through its storage class
+          kind exec e2e-control-plane -- sh -c 'mkdir -p /var/local-path-provisioner && truncate -s 1Gi /var/local-path-provisioner/ci-smoke-persist'
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: v1
+          kind: PersistentVolume
+          metadata:
+            name: ci-smoke-persist
+          spec:
+            capacity:
+              storage: 1Gi
+            accessModes: [ReadWriteOnce]
+            volumeMode: Block
+            persistentVolumeReclaimPolicy: Retain
+            storageClassName: expandable
+            claimRef:
+              namespace: env-ci
+              name: ci-smoke-persist
+            hostPath:
+              path: /var/local-path-provisioner/ci-smoke-persist
+              type: File
+          EOF
       - name: Build the operator image
         run: docker build -t pipen-operator:e2e operator/
       - name: Load the operator image into kind
@@ -679,17 +706,27 @@ jobs:
         run: |
           # the operator reconciles on its own schedule; allow it a moment
           for i in $(seq 1 30); do
-            kubectl -n env-ci get pvc ci-smoke-home >/dev/null 2>&1 \
+            kubectl -n env-ci get pvc ci-smoke-persist >/dev/null 2>&1 \
               && kubectl -n env-ci get service ci-smoke >/dev/null 2>&1 \
               && kubectl -n env-ci get sandbox env-ci-smoke >/dev/null 2>&1 \
               && kubectl -n env-ci get pod env-ci-smoke >/dev/null 2>&1 \
               && break
             sleep 2
           done
-          kubectl -n env-ci get pvc ci-smoke-home
+          kubectl -n env-ci get pvc ci-smoke-persist
           kubectl -n env-ci get service ci-smoke
           kubectl -n env-ci get sandbox env-ci-smoke
           kubectl -n env-ci get pod env-ci-smoke
+          # the PVC is Block mode (local-path cannot provision it, so the
+          # static PV bound it) and the pen pod exposes it as a raw device:
+          # this is also the live proof that the agent-sandbox Sandbox CR
+          # accepts a Block-mode volume (PI-048 To Do)
+          mode=$(kubectl -n env-ci get pvc ci-smoke-persist -o jsonpath='{.spec.volumeMode}')
+          [ "$mode" = "Block" ] || { echo "pvc volumeMode = $mode, want Block" >&2; exit 1; }
+          devpath=$(kubectl -n env-ci get pod env-ci-smoke \
+            -o jsonpath='{.spec.containers[0].volumeDevices[?(@.name=="persist")].devicePath}')
+          [ "$devpath" = "/dev/persist" ] \
+            || { echo "persist devicePath = ${devpath:-absent}, want /dev/persist" >&2; exit 1; }
       - name: The pod is ready
         run: kubectl -n env-ci wait --for=condition=Ready pod/env-ci-smoke --timeout=180s
       - name: The pod spec sets DEV_USER to the dev name
@@ -763,11 +800,13 @@ jobs:
           [ "$image" = "registry.k8s.io/pause:3.10" ] \
             || { echo "pen image = $image, want registry.k8s.io/pause:3.10" >&2; exit 1; }
           echo "pen Ready at $hostname"
-      - name: Write a resize marker into the home PVC
+      - name: Write a resize marker into the persist block PVC
         run: |
           # The pen pod runs the pause image, which has no shell, so the
-          # marker is written by a busybox pod that mounts the home PVC.
-          # RWO is fine: kind is one node, so both pods land on it
+          # marker is written by a privileged busybox pod that takes the
+          # raw block device (volumeDevices), formats it once (ext4; the
+          # fs type is irrelevant to the persistence assertion) and writes
+          # the marker on it. RWO is fine: kind is one node
           cat <<'EOF' | kubectl apply -f -
           apiVersion: v1
           kind: Pod
@@ -779,14 +818,16 @@ jobs:
             containers:
               - name: marker
                 image: registry.k8s.io/busybox:1.27
-                command: [sh, -c, 'touch /home/resize-marker']
-                volumeMounts:
-                  - name: home
-                    mountPath: /home
+                securityContext:
+                  privileged: true
+                command: [sh, -c, 'if ! mount /dev/persist /mnt 2>/dev/null; then mkfs.ext4 -F /dev/persist >/dev/null && mount /dev/persist /mnt; fi; touch /mnt/resize-marker']
+                volumeDevices:
+                  - name: persist
+                    devicePath: /dev/persist
             volumes:
-              - name: home
+              - name: persist
                 persistentVolumeClaim:
-                  claimName: ci-smoke-home
+                  claimName: ci-smoke-persist
           EOF
           exit_code=""
           for i in $(seq 1 60); do
@@ -803,7 +844,7 @@ jobs:
         run: |
           # The e2e defaults are 100m / 128Mi / 1Gi (set by the operator
           # chart install above); the resize doubles the cpu and memory.
-          # The resize does not change the home size: the kind cluster
+          # The resize does not change the disk size: the kind cluster
           # provisions through rancher.io/local-path, which does not
           # implement volume expansion, so a live grow can never finish
           # in this job. The expansion logic (the SC check, the PVC
@@ -938,7 +979,8 @@ jobs:
       - name: The marker file survived the resize
         run: |
           # The pause image has no shell, so the check runs in a
-          # busybox pod that mounts the home PVC, like the write step
+          # privileged busybox pod that takes the raw block device and
+          # mounts the existing filesystem, like the write step
           cat <<'EOF' | kubectl apply -f -
           apiVersion: v1
           kind: Pod
@@ -950,14 +992,16 @@ jobs:
             containers:
               - name: check
                 image: registry.k8s.io/busybox:1.27
-                command: [sh, -c, 'test -f /home/resize-marker']
-                volumeMounts:
-                  - name: home
-                    mountPath: /home
+                securityContext:
+                  privileged: true
+                command: [sh, -c, 'if ! mount /dev/persist /mnt 2>/dev/null; then mkfs.ext4 -F /dev/persist >/dev/null && mount /dev/persist /mnt; fi; test -f /mnt/resize-marker']
+                volumeDevices:
+                  - name: persist
+                    devicePath: /dev/persist
             volumes:
-              - name: home
+              - name: persist
                 persistentVolumeClaim:
-                  claimName: ci-smoke-home
+                  claimName: ci-smoke-persist
           EOF
           exit_code=""
           for i in $(seq 1 60); do
@@ -999,7 +1043,7 @@ jobs:
           [ "$mode" = "Suspended" ] \
             || { echo "sandbox operatingMode = $mode, want Suspended" >&2; exit 1; }
           kubectl -n env-ci get service ci-smoke
-          kubectl -n env-ci get pvc ci-smoke-home
+          kubectl -n env-ci get pvc ci-smoke-persist
       - name: Resume restores Ready and resets the TTL
         run: |
           kubectl -n env-ci patch pen ci-smoke \
@@ -1049,4 +1093,4 @@ jobs:
             && { echo "pod env-ci-smoke still present" >&2; exit 1; }
           kubectl -n env-ci get service ci-smoke 2>/dev/null \
             && { echo "service ci-smoke still present" >&2; exit 1; }
-          kubectl -n env-ci get pvc ci-smoke-home
+          kubectl -n env-ci get pvc ci-smoke-persist

@@ -886,3 +886,16 @@ class ConfigCommandTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DownTest(unittest.TestCase):
+    def test_down_prints_the_persist_pvc_names(self):
+        api = FakeApi([(200, {})])
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            result = run_cli(["down", "tobias-smoke"], api)
+
+        self.assertEqual(result, 0)
+        text = out.getvalue()
+        self.assertIn("PVC tobias-smoke-persist (and its data) remains", text)
+        self.assertIn("delete pvc tobias-smoke-persist", text)

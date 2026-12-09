@@ -1,5 +1,5 @@
-// Package pen reconciles Pen objects. For each Pen it ensures the persist block
-// PVC, the Sandbox and the tailnet-exposed Service, and reports the
+// Package pen reconciles Pen objects. For each Pen it ensures the persist
+// block PVC, the Sandbox and the tailnet-exposed Service, and reports the
 // result on Pen status. Reconcile converges the Sandbox (operatingMode,
 // shutdownTime, service, env container resources), the egress
 // NetworkPolicy, and the persist block PVC size (grow only). The PVC is never
@@ -249,7 +249,7 @@ func (r *Reconciler) objectExists(ctx context.Context, key types.NamespacedName,
 }
 
 func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size resource.Quantity, cfg config.Config) (bool, error) {
-	key := types.NamespacedName{Name: pen.Name + "-home", Namespace: pen.Namespace}
+	key := types.NamespacedName{Name: pen.Name + "-persist", Namespace: pen.Namespace}
 	pvc := &corev1.PersistentVolumeClaim{}
 	if err := r.Reader.Get(ctx, key, pvc); err == nil {
 		// A pen that pins no disk size keeps the provisioned size. The
@@ -266,6 +266,7 @@ func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size reso
 	if sclass != "" {
 		storageClassNamePtr = &sclass
 	}
+	block := corev1.PersistentVolumeBlock
 	pvc = &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      key.Name,
@@ -274,6 +275,7 @@ func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size reso
 		},
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			VolumeMode:       &block,
 			StorageClassName: storageClassNamePtr,
 			Resources: corev1.VolumeResourceRequirements{
 				Requests: corev1.ResourceList{corev1.ResourceStorage: size},
@@ -538,18 +540,20 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 				{Name: "TAILNET_HOSTNAME", Value: hostname},
 			},
 			Resources: corev1.ResourceRequirements{Requests: res, Limits: res},
+			VolumeDevices: []corev1.VolumeDevice{
+				{Name: "persist", DevicePath: "/dev/persist"},
+			},
 			VolumeMounts: []corev1.VolumeMount{
-				{Name: "home", MountPath: "/home"},
 				{Name: "dev-secret", MountPath: "/run/pipen/secret", ReadOnly: true},
 				{Name: "dev-config", MountPath: "/run/pipen/config", ReadOnly: true},
 			},
 		}},
 		Volumes: []corev1.Volume{
 			{
-				Name: "home",
+				Name: "persist",
 				VolumeSource: corev1.VolumeSource{
 					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-						ClaimName: pen.Name + "-home",
+						ClaimName: pen.Name + "-persist",
 					},
 				},
 			},

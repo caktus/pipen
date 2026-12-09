@@ -241,11 +241,14 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	ctx := context.Background()
 
 	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(ctx, types.NamespacedName{Name: penName + "-home", Namespace: devNS}, pvc); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Name: penName + "-persist", Namespace: devNS}, pvc); err != nil {
 		t.Fatalf("pvc not created: %v", err)
 	}
 	if pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != "mayastor-2" {
 		t.Errorf("pvc storageClass = %v, want mayastor-2", pvc.Spec.StorageClassName)
+	}
+	if pvc.Spec.VolumeMode == nil || *pvc.Spec.VolumeMode != corev1.PersistentVolumeBlock {
+		t.Errorf("pvc volumeMode = %v, want Block", pvc.Spec.VolumeMode)
 	}
 	if pvc.Spec.Resources.Requests.Storage().String() != "10Gi" {
 		t.Errorf("pvc size = %s, want 10Gi", pvc.Spec.Resources.Requests.Storage())
@@ -319,14 +322,18 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	for _, m := range ctr.VolumeMounts {
 		mounts[m.Name] = m.MountPath
 	}
-	if mounts["home"] != "/home" || mounts["dev-secret"] != "/run/pipen/secret" || mounts["dev-config"] != "/run/pipen/config" {
-		t.Errorf("volumeMounts = %v", mounts)
+	devices := map[string]string{}
+	for _, d := range ctr.VolumeDevices {
+		devices[d.Name] = d.DevicePath
+	}
+	if devices["persist"] != "/dev/persist" || mounts["dev-secret"] != "/run/pipen/secret" || mounts["dev-config"] != "/run/pipen/config" {
+		t.Errorf("volumeMounts = %v, volumeDevices = %v", mounts, devices)
 	}
 	vols := map[string]bool{}
 	for _, v := range sandbox.Spec.PodTemplate.Spec.Volumes {
 		vols[v.Name] = true
 	}
-	if !vols["home"] || !vols["dev-secret"] || !vols["dev-config"] {
+	if !vols["persist"] || !vols["dev-secret"] || !vols["dev-config"] {
 		t.Errorf("volumes = %v", vols)
 	}
 	if len(sandbox.OwnerReferences) != 1 || sandbox.OwnerReferences[0].Kind != "Pen" {
@@ -531,7 +538,7 @@ func TestReconcilePrefixedNamespace(t *testing.T) {
 	ctx := context.Background()
 
 	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(ctx, types.NamespacedName{Name: penName + "-home", Namespace: ns}, pvc); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Name: penName + "-persist", Namespace: ns}, pvc); err != nil {
 		t.Fatalf("pvc not created in %s: %v", ns, err)
 	}
 	svc := &corev1.Service{}
@@ -664,7 +671,7 @@ func TestReconcileSpecDefaultsAndOverride(t *testing.T) {
 		t.Errorf("memory = %s, want spec override 16Gi", ctr.Resources.Requests.Memory())
 	}
 	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-home", Namespace: devNS}, pvc); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-persist", Namespace: devNS}, pvc); err != nil {
 		t.Fatal(err)
 	}
 	if pvc.Spec.Resources.Requests.Storage().String() != "20Gi" {
@@ -1248,7 +1255,7 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
 	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
-	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
+	pvc := persistPVC("10Gi", "10Gi", "mayastor-2")
 	cfg := testConfig()
 	cfg.CPU = "8"
 	cfg.Memory = "16Gi"
@@ -1257,7 +1264,7 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	objs = append(objs, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, cfg)
-	gotPVC := getHomePVC(t, c)
+	gotPVC := getPersistPVC(t, c)
 	if gotPVC.ResourceVersion != pvc.ResourceVersion {
 		t.Errorf("pvc updated on config change: resourceVersion %q, want %q", gotPVC.ResourceVersion, pvc.ResourceVersion)
 	}
@@ -1696,34 +1703,34 @@ func TestReconcileSandboxDeleteRecreatesPod(t *testing.T) {
 	// Reconcile should recreate it
 	reconcileOnce(t, c)
 
-	// Verify sandbox was recreated with home PVC volume
+	// Verify sandbox was recreated with the persist block PVC volume
 	newSandbox := &v1beta1.Sandbox{}
 	if err := c.Get(context.Background(), types.NamespacedName{Name: "env-" + penName, Namespace: devNS}, newSandbox); err != nil {
 		t.Fatalf("sandbox not recreated: %v", err)
 	}
 
-	// Check that home volume references the home PVC
-	hasHomeVolume := false
+	// Check that the persist volume references the persist PVC
+	hasPersistVolume := false
 	for _, vol := range newSandbox.Spec.PodTemplate.Spec.Volumes {
-		if vol.Name == "home" && vol.PersistentVolumeClaim != nil && vol.PersistentVolumeClaim.ClaimName == penName+"-home" {
-			hasHomeVolume = true
+		if vol.Name == "persist" && vol.PersistentVolumeClaim != nil && vol.PersistentVolumeClaim.ClaimName == penName+"-persist" {
+			hasPersistVolume = true
 			break
 		}
 	}
-	if !hasHomeVolume {
-		t.Error("recreated sandbox missing home PVC volume")
+	if !hasPersistVolume {
+		t.Error("recreated sandbox missing persist block PVC volume")
 	}
 
-	// Check that home PVC still exists (wasn't deleted)
+	// Check that the persist PVC still exists (wasn't deleted)
 	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-home", Namespace: devNS}, pvc); err != nil {
-		t.Errorf("home PVC missing after sandbox recreation: %v", err)
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-persist", Namespace: devNS}, pvc); err != nil {
+		t.Errorf("persist PVC missing after sandbox recreation: %v", err)
 	}
 }
 
 // --- Home PVC expansion ---
 
-// diskExpandAnnotationKey is the wire key the operator stamps on a home
+// diskExpandAnnotationKey is the wire key the operator stamps on a persist
 // grow. The test pins the literal key, not the production constant, so a
 // rename cannot drift from the stored value.
 const diskExpandAnnotationKey = "pipen.dev/disk-expand-at"
@@ -1736,14 +1743,16 @@ func mustQty(s string) resource.Quantity {
 	return q
 }
 
-// homePVC returns a home PVC with the given spec size and provisioned
-// capacity ("" for none yet). An empty scName leaves StorageClassName
-// unset, so the claim binds to the cluster default.
-func homePVC(size, capacity, scName string) *corev1.PersistentVolumeClaim {
+// persistPVC returns a persist block PVC with the given spec size and
+// provisioned capacity ("" for none yet). An empty scName leaves
+// StorageClassName unset, so the claim binds to the cluster default.
+func persistPVC(size, capacity, scName string) *corev1.PersistentVolumeClaim {
+	block := corev1.PersistentVolumeBlock
 	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: penName + "-home", Namespace: devNS},
+		ObjectMeta: metav1.ObjectMeta{Name: penName + "-persist", Namespace: devNS},
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			VolumeMode:  &block,
 			Resources: corev1.VolumeResourceRequirements{
 				Requests: corev1.ResourceList{corev1.ResourceStorage: mustQty(size)},
 			},
@@ -1767,20 +1776,20 @@ func storageClassObj(allowExpansion bool) *storagev1.StorageClass {
 	}
 }
 
-func getHomePVC(t *testing.T, c client.Client) *corev1.PersistentVolumeClaim {
+func getPersistPVC(t *testing.T, c client.Client) *corev1.PersistentVolumeClaim {
 	t.Helper()
 	pvc := &corev1.PersistentVolumeClaim{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-home", Namespace: devNS}, pvc); err != nil {
-		t.Fatalf("get home pvc: %v", err)
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName + "-persist", Namespace: devNS}, pvc); err != nil {
+		t.Fatalf("get persist pvc: %v", err)
 	}
 	return pvc
 }
 
-// homeGrowObjects is the object set for a home-grow reconcile: a Ready
+// persistGrowObjects is the object set for a persist-disk-grow reconcile: a Ready
 // sandbox and service (so the pen can reach Ready), the given pen and
 // PVC, extra objects (for example a StorageClass), and the dev bootstrap
 // objects.
-func homeGrowObjects(t *testing.T, pen *v1alpha1.Pen, pvc *corev1.PersistentVolumeClaim, extra ...client.Object) []client.Object {
+func persistGrowObjects(t *testing.T, pen *v1alpha1.Pen, pvc *corev1.PersistentVolumeClaim, extra ...client.Object) []client.Object {
 	objs := []client.Object{
 		ownedNS(t, devNS), pen, pvc, readySandbox(),
 		svcWithIngress("tobias-smoke.ts.example.net", ""),
@@ -1794,11 +1803,11 @@ func homeGrowObjects(t *testing.T, pen *v1alpha1.Pen, pvc *corev1.PersistentVolu
 func TestHomeGrowPatchesPVCAndStampsAnnotation(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	pvc := persistPVC("10Gi", "10Gi", "mayastor-2")
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC))
 
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
@@ -1818,8 +1827,8 @@ func TestHomeGrowPatchesPVCAndStampsAnnotation(t *testing.T) {
 func TestHomeShrinkFailsGrowOnly(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "5Gi"
-	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	pvc := persistPVC("10Gi", "10Gi", "mayastor-2")
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnce(t, c)
 	p := getPen(t, c)
 	if p.Status.Phase != v1alpha1.PhaseFailed {
@@ -1828,7 +1837,7 @@ func TestHomeShrinkFailsGrowOnly(t *testing.T) {
 	if !strings.Contains(p.Status.Message, "disk size can only grow") {
 		t.Errorf("message = %q, want 'disk size can only grow'", p.Status.Message)
 	}
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.Spec.Resources.Requests.Storage().String() != "10Gi" {
 		t.Errorf("pvc size = %s, want unchanged 10Gi", got.Spec.Resources.Requests.Storage())
 	}
@@ -1844,12 +1853,12 @@ func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 	run := func(t *testing.T, sc *storagev1.StorageClass, wantMsg string) {
 		pen := newPen()
 		pen.Spec.DiskSize = "20Gi"
-		pvc := homePVC("10Gi", "10Gi", "mayastor-2")
+		pvc := persistPVC("10Gi", "10Gi", "mayastor-2")
 		var extra []client.Object
 		if sc != nil {
 			extra = append(extra, sc)
 		}
-		c := newClient(t, homeGrowObjects(t, pen, pvc, extra...)...)
+		c := newClient(t, persistGrowObjects(t, pen, pvc, extra...)...)
 		reconcileOnce(t, c)
 		p := getPen(t, c)
 		if p.Status.Phase != v1alpha1.PhaseFailed {
@@ -1858,7 +1867,7 @@ func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 		if !strings.Contains(p.Status.Message, wantMsg) {
 			t.Errorf("message = %q, want it to contain %q", p.Status.Message, wantMsg)
 		}
-		got := getHomePVC(t, c)
+		got := getPersistPVC(t, c)
 		if got.Spec.Resources.Requests.Storage().String() != "10Gi" {
 			t.Errorf("pvc size = %s, want unchanged 10Gi", got.Spec.Resources.Requests.Storage())
 		}
@@ -1880,9 +1889,9 @@ func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 func TestHomeGrowStallFails(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("20Gi", "10Gi", "mayastor-2")
+	pvc := persistPVC("20Gi", "10Gi", "mayastor-2")
 	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	// six minutes after the stamp: past the five-minute stall timeout
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
 	p := getPen(t, c)
@@ -1902,9 +1911,9 @@ func TestHomeGrowStallFails(t *testing.T) {
 func TestHomeGrowStallFailsWithDefaultStorageClass(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("20Gi", "10Gi", "")
+	pvc := persistPVC("20Gi", "10Gi", "")
 	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-	c := newClient(t, homeGrowObjects(t, pen, pvc)...)
+	c := newClient(t, persistGrowObjects(t, pen, pvc)...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
 	p := getPen(t, c)
 	if p.Status.Phase != v1alpha1.PhaseFailed {
@@ -1923,12 +1932,12 @@ func TestHomeGrowStallFailsWithDefaultStorageClass(t *testing.T) {
 func TestHomeGrowInFlightWaitsWithoutPatch(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("20Gi", "10Gi", "mayastor-2")
+	pvc := persistPVC("20Gi", "10Gi", "mayastor-2")
 	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
-	before := getHomePVC(t, c)
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	before := getPersistPVC(t, c)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 2, 0, 0, time.UTC))
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.ResourceVersion != before.ResourceVersion {
 		t.Errorf("pvc updated during the grow: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
 	}
@@ -1946,11 +1955,11 @@ func TestHomeGrowInFlightWaitsWithoutPatch(t *testing.T) {
 func TestHomeGrowCompleteClearsAnnotation(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("20Gi", "20Gi", "mayastor-2")
+	pvc := persistPVC("20Gi", "20Gi", "mayastor-2")
 	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 1, 0, 0, time.UTC))
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if _, ok := got.Annotations[diskExpandAnnotationKey]; ok {
 		t.Error("expand stamp still set after the grow completed")
 	}
@@ -1970,11 +1979,11 @@ func TestHomeGrowCompleteClearsAnnotation(t *testing.T) {
 func TestHomeUnchangedSizeIsNoOp(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "10Gi"
-	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
-	before := getHomePVC(t, c)
+	pvc := persistPVC("10Gi", "10Gi", "mayastor-2")
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	before := getPersistPVC(t, c)
 	reconcileOnce(t, c)
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.ResourceVersion != before.ResourceVersion {
 		t.Errorf("pvc updated on unchanged size: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
 	}
@@ -1992,12 +2001,12 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 	t.Run("fresh stamp keeps waiting", func(t *testing.T) {
 		pen := newPen()
 		pen.Spec.DiskSize = "20Gi"
-		pvc := homePVC("20Gi", "", "mayastor-2") // capacity empty: not provisioned yet
+		pvc := persistPVC("20Gi", "", "mayastor-2") // capacity empty: not provisioned yet
 		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-		c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
-		before := getHomePVC(t, c)
+		c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
+		before := getPersistPVC(t, c)
 		reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 2, 0, 0, time.UTC))
-		got := getHomePVC(t, c)
+		got := getPersistPVC(t, c)
 		if got.ResourceVersion != before.ResourceVersion {
 			t.Errorf("pvc updated while waiting: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
 		}
@@ -2015,9 +2024,9 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 	t.Run("stale stamp fails", func(t *testing.T) {
 		pen := newPen()
 		pen.Spec.DiskSize = "20Gi"
-		pvc := homePVC("20Gi", "", "mayastor-2") // capacity empty: the grow never bound
+		pvc := persistPVC("20Gi", "", "mayastor-2") // capacity empty: the grow never bound
 		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
-		c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+		c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 		// six minutes after the stamp: past the five-minute stall timeout
 		reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
 		p := getPen(t, c)
@@ -2039,14 +2048,14 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 func TestHomeGrowWithoutStorageClassSkipsCheck(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("10Gi", "10Gi", "") // no StorageClass object registered: a read would fail
-	c := newClient(t, homeGrowObjects(t, pen, pvc)...)
+	pvc := persistPVC("10Gi", "10Gi", "") // no StorageClass object registered: a read would fail
+	c := newClient(t, persistGrowObjects(t, pen, pvc)...)
 	reconcileOnce(t, c)
 	p := getPen(t, c)
 	if p.Status.Phase != v1alpha1.PhaseReady || !p.Status.Ready {
 		t.Errorf("phase = %q ready = %v, want Ready/true (no storage class read for the default)", p.Status.Phase, p.Status.Ready)
 	}
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
@@ -2060,10 +2069,10 @@ func TestHomeGrowWithoutStorageClassSkipsCheck(t *testing.T) {
 func TestHomeGrowUsesSpecSizeWhenCapacityEmpty(t *testing.T) {
 	pen := newPen()
 	pen.Spec.DiskSize = "20Gi"
-	pvc := homePVC("10Gi", "", "mayastor-2")
-	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	c := newClient(t, persistGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnce(t, c)
-	got := getHomePVC(t, c)
+	got := getPersistPVC(t, c)
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
