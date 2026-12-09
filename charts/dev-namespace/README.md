@@ -92,22 +92,23 @@ than 63 characters.
 ### Cutover for an existing dev
 
 A Helm upgrade cannot rename a namespace. The cutover is per dev: create
-the prefixed namespace and keep the home PVCs in it.
+the prefixed namespace and keep the persist PVCs in it.
 
-1. Note each pen's home PVC in the old namespace (name, size, volume
+1. Note each pen's persist PVC in the old namespace (name, size, volume
    name).
 2. Install the chart for the same dev under a new release name, for
    example `env-<dev>`. The old release `<dev>` still exists, and a
    Helm release name cannot be re-used. The default prefix gives the
    new namespace `env-<dev>`.
-3. Recreate each home PVC in the new namespace with the same name and
+3. Recreate each persist PVC in the new namespace with the same name and
    the same volume name. The new PVC binds the kept volume, and the
-   home data stays.
+   disk data stays. Pens created after this upgrade expect the PVC name
+   `<pen>-persist`; old pens keep their old `-home` PVC until recreated.
 4. Give the developer the new CLI config (`namespace` is the new
    namespace, `dev_user` is the bare dev) and recreate the pens.
 5. When the new pens work and nothing points at the old namespace,
    run `helm uninstall <dev>`. That removes the old namespace and the
-   old home PVCs.
+   old persist PVCs.
 
 ## 0.4.0 locks the namespace down
 

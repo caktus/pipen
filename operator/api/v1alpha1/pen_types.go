@@ -29,9 +29,9 @@ type PenSpec struct {
 	// operator's default image from its config.
 	// +optional
 	Image string `json:"image,omitempty"`
-	// HomeSize is the size of the mirrored home PVC (default 10Gi).
+	// DiskSize is the size of the persist block PVC (default 10Gi).
 	// +optional
-	HomeSize string `json:"homeSize,omitempty"`
+	DiskSize string `json:"diskSize,omitempty"`
 	// CPU is the pod cpu request and limit (default 4).
 	// +optional
 	CPU string `json:"cpu,omitempty"`

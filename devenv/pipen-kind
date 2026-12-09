@@ -3,20 +3,12 @@
 # (/usr/share/pipen/kind.yaml). Extra args pass through to kind, e.g.
 # `pipen-kind --name myenv`.
 #
-# The node image is pulled on first use. The pen rootfs resets on every
-# pod recreation, so the image is usually absent and the pull is ~35-40 s
-# cold (measured 2026-12-08). Presence is checked with `docker image
-# inspect`: a `docker pull` returns in under a second when the layer
-# content is still in the store, so pull timing is not a presence signal.
-#
-# KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER is an experimental kind
-# interface: the node entrypoint applies it to the containerd config at
-# boot. It is what the shipped path relies on, so re-run the pen validation
-# on every kind or node image bump.
+# The node image is pulled by kind on first use. /var/lib/containerd is
+# the pen's persistent block disk, so the pull happens once per image:
+# subsequent boots reuse the stored image without re-pulling.
 set -euo pipefail
-node_image="ghcr.io/caktus/pipen-kind-node:v1.32.2"
-if ! docker image inspect "${node_image}" >/dev/null 2>&1; then
-    docker pull "${node_image}"
-fi
-exec env KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native kind create cluster \
-    --config /usr/share/pipen/kind.yaml "$@"
+# The shipped kind config extraMounts /dev/kmsg into the node. The entrypoint
+# mknod's it; if it is missing here, kind would fail deep inside node boot
+# with a bind-mount error. Fail fast with the cause instead.
+test -e /dev/kmsg || { echo "pipen-kind: /dev/kmsg is missing (the pen entrypoint mknod did not run?)" >&2; exit 1; }
+exec kind create cluster --config /usr/share/pipen/kind.yaml "$@"

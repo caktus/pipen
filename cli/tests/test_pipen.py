@@ -58,7 +58,7 @@ def smoke_pen():
         },
         "spec": {
             "image": "ghcr.io/caktus/pipen:test",
-            "homeSize": "20Gi",
+            "diskSize": "20Gi",
             "cpu": "8",
             "memory": "16Gi",
             "paused": False,
@@ -132,7 +132,7 @@ class PenSpecTest(unittest.TestCase):
             spec,
             {
                 "image": "ghcr.io/caktus/pipen:20261121-pi1.6.0",
-                "homeSize": "20Gi",
+                "diskSize": "20Gi",
                 "cpu": "8",
                 "memory": "16Gi",
                 "ephemeralStorage": "20Gi",
@@ -142,7 +142,7 @@ class PenSpecTest(unittest.TestCase):
     def test_empty_image_omitted(self):
         spec = pipen.pen_spec("", "10Gi", "4", "8Gi")
         self.assertNotIn("image", spec)
-        self.assertEqual(spec["homeSize"], "10Gi")
+        self.assertEqual(spec["diskSize"], "10Gi")
 
     def test_pen_body(self):
         body = pipen.pen_body(
@@ -252,7 +252,7 @@ class UpOptionsTest(unittest.TestCase):
                 "metadata": {"name": "tobias-smoke", "namespace": "tobias"},
                 "spec": {
                     "image": "ghcr.io/caktus/pipen:test",
-                    "homeSize": "20Gi",
+                    "diskSize": "20Gi",
                     "cpu": "8",
                     "memory": "16Gi",
                     "ephemeralStorage": "5Gi",
@@ -514,7 +514,7 @@ class PauseTest(unittest.TestCase):
                 },
                 "spec": {
                     "image": "ghcr.io/caktus/pipen:test",
-                    "homeSize": "20Gi",
+                    "diskSize": "20Gi",
                     "cpu": "8",
                     "memory": "16Gi",
                     "paused": True,
@@ -591,7 +591,7 @@ class ResumeTest(unittest.TestCase):
                 },
                 "spec": {
                     "image": "ghcr.io/caktus/pipen:test",
-                    "homeSize": "20Gi",
+                    "diskSize": "20Gi",
                     "cpu": "8",
                     "memory": "16Gi",
                     "paused": False,
@@ -615,16 +615,16 @@ def observed_pen(observed_generation):
     return pen
 
 
-class HomeSizeBytesTest(unittest.TestCase):
+class DiskSizeBytesTest(unittest.TestCase):
     def test_parses_binary_and_decimal_suffixes(self):
-        self.assertEqual(pipen.home_size_bytes("20Gi"), 20 * 1024**3)
-        self.assertEqual(pipen.home_size_bytes("500M"), 500 * 10**6)
-        self.assertEqual(pipen.home_size_bytes("1024"), 1024)
+        self.assertEqual(pipen.disk_size_bytes("20Gi"), 20 * 1024**3)
+        self.assertEqual(pipen.disk_size_bytes("500M"), 500 * 10**6)
+        self.assertEqual(pipen.disk_size_bytes("1024"), 1024)
 
     def test_returns_none_for_unparseable_values(self):
         for value in ("", "big", "10Xi", "1Gi2Gi", None):
             with self.subTest(value=value):
-                self.assertIsNone(pipen.home_size_bytes(value))
+                self.assertIsNone(pipen.disk_size_bytes(value))
 
 
 class ResizeTest(unittest.TestCase):
@@ -652,7 +652,7 @@ class ResizeTest(unittest.TestCase):
             put["spec"],
             {
                 "image": "ghcr.io/caktus/pipen:test",
-                "homeSize": "20Gi",
+                "diskSize": "20Gi",
                 "cpu": "16",
                 "memory": "32Gi",
                 "paused": False,
@@ -678,7 +678,7 @@ class ResizeTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 run_cli(["resize", "tobias-smoke", "--size", "10Gi"], api)
 
-        self.assertIn("home size can only grow", err.getvalue())
+        self.assertIn("disk size can only grow", err.getvalue())
         self.assertEqual(
             [(method, path) for method, path, _ in api.requests],
             [("GET", PEN_PATH)],
@@ -882,6 +882,19 @@ class ConfigCommandTest(unittest.TestCase):
 
         self.assertIn("exists", err.getvalue())
         self.assertIn("remove", err.getvalue())
+
+
+class DownTest(unittest.TestCase):
+    def test_down_prints_the_persist_pvc_names(self):
+        api = FakeApi([(200, {})])
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            result = run_cli(["down", "tobias-smoke"], api)
+
+        self.assertEqual(result, 0)
+        text = out.getvalue()
+        self.assertIn("PVC tobias-smoke-persist (and its data) remains", text)
+        self.assertIn("delete pvc tobias-smoke-persist", text)
 
 
 if __name__ == "__main__":

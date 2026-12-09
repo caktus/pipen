@@ -17,8 +17,8 @@ const ConfigMapName = "pipen-operator-config"
 type Config struct {
 	// Image is the default pod image (Pen spec.image overrides per pen).
 	Image string
-	// HomeSize is the default home PVC size.
-	HomeSize string
+	// DiskSize is the default persist block PVC size.
+	DiskSize string
 	// CPU is the default pod cpu request and limit.
 	CPU string
 	// Memory is the default pod memory request and limit.
@@ -28,7 +28,7 @@ type Config struct {
 	EphemeralStorage string
 	// NodeSelector pins pods to nodes that can serve the volume.
 	NodeSelector map[string]string
-	// StorageClass is the home PVC storage class.
+	// StorageClass is the persist block PVC storage class.
 	StorageClass string
 	// ServiceAnnotations are set on each pen Service (tailscale exposure).
 	ServiceAnnotations map[string]string
@@ -53,7 +53,7 @@ type Config struct {
 // FromData builds a Config from ConfigMap data keys, applying defaults.
 func FromData(data map[string]string) (Config, error) {
 	cfg := Config{
-		HomeSize:           "10Gi",
+		DiskSize:           "10Gi",
 		CPU:                "4",
 		Memory:             "8Gi",
 		EphemeralStorage:   "20Gi",
@@ -70,8 +70,8 @@ func FromData(data map[string]string) (Config, error) {
 		switch k {
 		case "image":
 			cfg.Image = v
-		case "homeSize":
-			cfg.HomeSize = v
+		case "diskSize":
+			cfg.DiskSize = v
 		case "cpu":
 			cfg.CPU = v
 		case "memory":

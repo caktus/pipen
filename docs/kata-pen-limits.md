@@ -5,6 +5,11 @@ environment limits observed on a kata/virtiofs pen in a field session
 (2026-12-08), the detection command for each one, and the recovery
 procedure for the breakage they cause.
 
+Since PI-048, `/home`, `/var/lib/docker` and `/var/lib/containerd` live on
+the pen's xfs block disk (`/dev/persist`), not the virtiofs rootfs. The
+caps below still apply to the rest of the rootfs; the docker and
+containerd state paths are no longer affected by them.
+
 ## Detecting the pen class
 
 A kata/virtiofs pen matches all of these:
@@ -32,27 +37,28 @@ sudo python3 -c "import os;p='/root/.xattr-t';open(p,'w').close();os.setxattr(p,
 
 ## Symptom table
 
-| Symptom                                                                                      | Cause                                                                                |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `docker build` (legacy builder) dies with `failed to get xattr ...: operation not supported` | virtiofs has no xattr support                                                        |
-| buildkit snapshot commit fails with `failed to open target ...: too many open files`         | virtiofs file-handle cap (below)                                                     |
-| any `open()` on the share fails with `EMFILE` (Error 24), even for unrelated processes       | leaked open-file state after creating many NEW files (below)                         |
-| `docker system df` fails with `too many open files`                                          | leaked snapshot trees hold the cap (below)                                           |
-| MS SQL Server container crash-loops (`remainingProcessors == 0`)                             | sparse CPU mask with IDs >= 64; pin `cpuset: "0"` in compose                         |
-| node kubelet dies with `open /dev/kmsg: no such file or directory`                           | kata guest has no `/dev/kmsg`; the pipen-kind-node image `mknod`s it (kmsg-fix unit) |
-| `wait-control-plane: rate limiter Wait would exceed context deadline`                        | CPU/RAM starvation during control-plane bootstrap; stop co-located services first    |
+| Symptom                                                                                      | Cause                                                                                                      |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `docker build` (legacy builder) dies with `failed to get xattr ...: operation not supported` | virtiofs has no xattr support                                                                              |
+| buildkit snapshot commit fails with `failed to open target ...: too many open files`         | virtiofs file-handle cap (below)                                                                           |
+| any `open()` on the share fails with `EMFILE` (Error 24), even for unrelated processes       | leaked open-file state after creating many NEW files (below)                                               |
+| `docker system df` fails with `too many open files`                                          | leaked snapshot trees hold the cap (below)                                                                 |
+| MS SQL Server container crash-loops (`remainingProcessors == 0`)                             | sparse CPU mask with IDs >= 64; pin `cpuset: "0"` in compose                                               |
+| node kubelet dies with `open /dev/kmsg: no such file or directory`                           | kata guest has no `/dev/kmsg`; the pen entrypoint `mknod`s it and the shipped kind config `extraMount`s it |
+| `wait-control-plane: rate limiter Wait would exceed context deadline`                        | CPU/RAM starvation during control-plane bootstrap; stop co-located services first                          |
 
 ## The virtiofs caps
 
 ### xattr (the known one)
 
-The containerd image store cannot export layers without xattr, so the
-legacy docker builder and buildx builds with a non-empty diff both die on
-this pen class (re-verified 2026-12-08). Builds with an empty diff
-succeed. Workarounds:
-
-- build on the host (outside the pen) and `docker load` into the pen
-- keep single-stage in-pen file creation under ~35k files
+virtiofs carries no `security.*` xattrs, so a filesystem on the rootfs
+cannot store file capabilities. Since PI-048 the docker and containerd
+state paths sit on the xfs block disk, where xattrs work and in-pen
+`docker build`/`commit` succeed. The rootfs itself remains virtiofs: a
+filesystem or a path that stays on the rootfs still hits this cap. For
+such paths, the workaround is to keep the data on the block disk (a
+symlink or bind under `/persist`) or build outside the pen and `docker
+load`.
 
 ### File handle cap (measured, not documented elsewhere)
 
@@ -63,31 +69,26 @@ succeed. Workarounds:
 - deleting the files releases the handles; the system recovers
 - raising `LimitNOFILE` does not help. This is not an RLIMIT
 
-Consequences for builds:
+Consequences for the rootfs:
 
-- a build stage that creates >~40k files in-image (a `node_modules` tree
-  is 100k+) fails in buildkit's snapshot commit
-- a FAILED build leaks snapshot trees under
-  `/var/lib/containerd/io.containerd.snapshotter.v1.native/snapshots/`
-  that hold the cap, and `docker system df` fails with `too many open
-files` until they are pruned
+- creating >~40k NEW files in a single rootfs tree (a `node_modules` tree
+  is 100k+) leaks the cap
+- files that live on the block disk (`/persist`) are not affected: the
+  cap is a property of the virtiofs share, not of the guest
 
 Recovery:
 
 ```sh
-sudo docker builder prune -af
+rm -rf <the leaked rootfs tree>
 ```
-
-Workarounds for big builds: build big file trees on the host and `COPY`
-the output into the image; vendor network-fragile packages as local files
-(observed `packages.microsoft.com` egress resets mid-transfer).
 
 ## kind: the shipped form and the restricted-host flags
 
 The pen ships a minimal kind config (`/usr/share/pipen/kind.yaml`, used by
-`pipen-kind`): only the pinned `pipen-kind-node` image, with the snapshotter
-set from the wrapper's `KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native`
-env var. Pens validated on 2026-12-08 did NOT need any of the flags below.
+`pipen-kind`): a stock `kindest/node` image plus a `/dev/kmsg`
+`extraMounts` line (the guest's entrypoint `mknod`s the device). No
+snapshotter env var: the node's containerd uses the overlayfs snapshotter
+because its state lives on the xfs block disk.
 
 Some hosts are more restricted (a FUSE rootfs plus a docker daemon cgroup
 that cannot get the cpuset controller under cgroup v2's
@@ -102,25 +103,27 @@ extra kind flags:
     fuse-overlayfs, which needs `/dev/fuse`)
 - `kubeadmConfigPatches`: `cgroups-per-qos: "false"` +
   `enforce-node-allocatable: ""`
-- a `/dev/kmsg` `extraMounts` stand-in file (only if the node image does
-  not already `mknod` it; pipen-kind-node does)
 - a pinned older node image: a field session ran node v1.31.12 because a
   newer kubelet (1.37) died in cAdvisor rootfs detection on virtiofs
-  (`cannot find filesystem info for device "none"`)
+  (`cannot find filesystem info for device "none"`). Since PI-048 the node
+  rootfs itself runs from the block disk, so newer node images are usable
+  again; a project may pin its own `kindest/node` tag in its own kind
+  config
 
 ## docker builds in the pen
 
-- buildx (BuildKit) is required; the legacy builder is broken by xattr
-- in-pen builds of non-empty diffs remain broken on this pen class. Build
-  outside the pen and `docker load`
+- In-pen builds run on the xfs block disk since PI-048: overlayfs,
+  xattrs, and `docker commit` all work
+- The rootfs stays virtiofs: a build that writes a very large file tree
+  to a rootfs path still hits the file-handle cap
 - long builds: pipe output to a file and poll. Interactive output drops
 
 ## Platform asks (not addressable in this repo)
 
-- P0: a real block device (ext4/xfs) for `/var/lib/docker` +
-  `/var/lib/containerd`, or a non-kata VM. Fixes xattrs, the file-handle
-  cap, overlayfs, and most build issues at once
-- P0: expose `/dev/fuse` and `/dev/kmsg` in the pod
+- ~~P0: a real block device (ext4/xfs) for `/var/lib/docker` +
+  `/var/lib/containerd`~~ — resolved by the pen's block disk (PI-048)
+- P0: expose `/dev/fuse` in the pod (the block disk removes the need for
+  it in the docker path, but the rootfs is still FUSE)
 - P1: contiguous CPU mask with IDs < 64 and >= 6 CPUs; cpuset controller in
   the docker daemon cgroup
 - P2: >= 12 GB RAM so services, a kind node, and a build coexist

@@ -14,7 +14,7 @@ metadata:
     app.kubernetes.io/name: pipen-operator
 data:
   image: {{ .Values.config.image | quote }}
-  homeSize: {{ .Values.config.homeSize | quote }}
+  diskSize: {{ .Values.config.diskSize | quote }}
   cpu: {{ .Values.config.cpu | quote }}
   memory: {{ .Values.config.memory | quote }}
   ephemeralStorage: {{ .Values.config.ephemeralStorage | quote }}
