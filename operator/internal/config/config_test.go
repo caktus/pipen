@@ -8,7 +8,7 @@ import (
 func TestFromDataFull(t *testing.T) {
 	cfg, err := FromData(map[string]string{
 		"image":              "ghcr.io/caktus/pipen:20261121-pi1.6.0",
-		"homeSize":           "20Gi",
+		"diskSize":           "20Gi",
 		"cpu":                "2",
 		"memory":             "4Gi",
 		"ephemeralStorage":   "40Gi",
@@ -25,7 +25,7 @@ func TestFromDataFull(t *testing.T) {
 	}
 	want := Config{
 		Image:              "ghcr.io/caktus/pipen:20261121-pi1.6.0",
-		HomeSize:           "20Gi",
+		DiskSize:           "20Gi",
 		CPU:                "2",
 		Memory:             "4Gi",
 		EphemeralStorage:   "40Gi",
@@ -50,8 +50,8 @@ func TestFromDataMinimal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FromData: %v", err)
 	}
-	if cfg.HomeSize != "10Gi" || cfg.CPU != "4" || cfg.Memory != "8Gi" || cfg.EphemeralStorage != "20Gi" {
-		t.Errorf("defaults not applied: homeSize=%q cpu=%q memory=%q ephemeralStorage=%q", cfg.HomeSize, cfg.CPU, cfg.Memory, cfg.EphemeralStorage)
+	if cfg.DiskSize != "10Gi" || cfg.CPU != "4" || cfg.Memory != "8Gi" || cfg.EphemeralStorage != "20Gi" {
+		t.Errorf("defaults not applied: diskSize=%q cpu=%q memory=%q ephemeralStorage=%q", cfg.DiskSize, cfg.CPU, cfg.Memory, cfg.EphemeralStorage)
 	}
 	if cfg.ImagePullPolicy != "IfNotPresent" {
 		t.Errorf("imagePullPolicy = %q, want IfNotPresent", cfg.ImagePullPolicy)

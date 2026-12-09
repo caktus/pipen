@@ -24,15 +24,77 @@
 # does not pass to services; pen-env-import.service copies it into the
 # manager environment before this unit runs (see pen-setup.service).
 #
-# /home is the per-env mayastor-2 PVC: the dev user's home lives there and
-# survives pod recreation. Everything else (incl. dockerd's /var/lib/docker
-# data-root) is the ephemeral kata rootfs — see README.md.
+# /home, /var/lib/docker and /var/lib/containerd live on the per-pen block
+# disk (xfs) the pod exposes at /dev/persist; this script formats it once,
+# mounts it at /persist and bind-mounts the three state paths (below).
+# Everything else (OS, tools, /etc) is the ephemeral kata rootfs and resets
+# on every pod recreation — see README.md.
 set -euo pipefail
 
 : "${DEV_USER:?DEV_USER env is required}"
 DEV_HOME="/home/${DEV_USER}"
 
-# --- dev user (uid 1000) + persistent home on the /home PVC -----------------
+# --- persist block disk (the PVC the pod exposes at /dev/persist) ---------
+# The image owns software; this disk owns /home, /var/lib/docker and
+# /var/lib/containerd. Format once (xfs), never reformat, grow when the
+# provisioner caught up, bind the three state paths onto their rootfs
+# locations. The mounts key on the /dev/persist path, not a UUID: the
+# kata guest runs no udev, so /dev/disk/by-uuid does not exist. The path
+# is recreated by k8s at every boot and always names this pen's PVC.
+# Absent device (the CI runc probes): warn and skip, and the state paths
+# stay on the ephemeral rootfs.
+PERSIST_DEV=/dev/persist
+if [ -b "${PERSIST_DEV}" ]; then
+    fs_type="$(blkid -o value -s TYPE "${PERSIST_DEV}" || true)"
+    case "${fs_type}" in
+        "")
+            # No filesystem at all: first boot. mkfs.xfs -f is safe because
+            # the device carries no data.
+            mkfs.xfs -f "${PERSIST_DEV}"
+            ;;
+        xfs) ;;
+        *)
+            # A foreign filesystem is a provisioning error. Refuse instead
+            # of destroying it. pen-setup then fails; the daemons still
+            # start (they want, not require, pen-setup) and the pen can
+            # report Ready while ssh is a black hole — check
+            # `systemctl status pen-setup` inside the pen.
+            echo "fatal: ${PERSIST_DEV} carries filesystem '${fs_type}', want xfs; refusing to reformat" >&2
+            exit 1
+            ;;
+    esac
+    # The mounts are plain mount(2) calls, not systemd units: a .mount unit
+    # with What=/dev/persist pulls in the implicit dev-persist.device unit,
+    # which can never become ready without udev (kata guests and the CI
+    # probes run none), and directory sources are not bind-mounted
+    # unambiguously either. Ordering is carried by pen-setup.service, which
+    # docker, containerd and ssh all run After=.
+    install -d /persist /home /var/lib/docker /var/lib/containerd
+    mount -t xfs "${PERSIST_DEV}" /persist || {
+        # A fresh-but-incomplete xfs (a crash mid-mkfs on first boot) or a
+        # damaged disk lands here. Refusing is the safe call: deleting the
+        # pen's -persist PVC reformats the disk on the next boot.
+        echo "fatal: cannot mount ${PERSIST_DEV} as xfs; the disk may be partially formatted or corrupt; delete the pen's -persist PVC to reformat" >&2
+        exit 1
+    }
+    install -d /persist/home /persist/docker /persist/containerd
+    mount --bind /persist/home /home
+    mount --bind /persist/docker /var/lib/docker
+    mount --bind /persist/containerd /var/lib/containerd
+    # Grow to the provisioned size. A no-op when already at size; the
+    # operator's PVC size patch lands here on the next boot.
+    xfs_growfs /persist
+    echo "persist disk ready (xfs, grown to size)"
+else
+    echo "warning: ${PERSIST_DEV} absent; /home, /var/lib/docker and /var/lib/containerd are the ephemeral rootfs"
+fi
+
+# The kata guest has no /dev/kmsg; the kind node's kubelet (a docker
+# container in the guest) needs it. mknod 1:11 is allowed in the
+# privileged guest; a no-op where /dev/kmsg already exists.
+test -e /dev/kmsg || mknod /dev/kmsg c 1 11
+
+# --- dev user (uid 1000) + persistent home on the persist disk -------------
 # -M (no skel copy): /home is the mounted volume, so create the home dir
 # explicitly instead of letting useradd guess.
 # (install -d, not mkdir -p -m: with -p the mode applies to the deepest dir
@@ -210,7 +272,7 @@ chown "${DEV_USER}:${DEV_USER}" "${DEV_HOME}/.bashrc"
 # The image bakes one static host-key set (ssh-keygen -A, under /etc/ssh on
 # the ephemeral kata rootfs), so every env presents the same key and
 # host-key verification cannot tell envs apart. On first boot, generate a
-# set for this env on the /home PVC (which survives pod recreation), then
+# set for this env on the persist disk (which survives pod recreation), then
 # copy it onto the /etc/ssh/ssh_host_*_key paths before sshd starts. The
 # base sshd_config leaves the HostKey lines commented out, so sshd loads
 # exactly those paths. The env shows its own key from its first boot and

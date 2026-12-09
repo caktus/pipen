@@ -231,3 +231,4 @@ __marimo__/
 
 # superpowers sdd scratch (ledgers, briefs, review packages)
 .superpowers/
+tools/e2e-block-csi/csi-block

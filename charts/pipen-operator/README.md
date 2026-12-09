@@ -45,12 +45,12 @@ extensions.
 | `replicaCount`                  | int    | Replicas. One. Leader election makes a future 2-replica flip cheap.                                                               |
 | `nodeSelector`                  | object | Pod-level scheduling for the Deployment. Empty: the cluster scheduler picks.                                                      |
 | `config.image`                  | string | Default pod image for pens (the Pen spec `image` overrides per pen).                                                              |
-| `config.homeSize`               | string | Home PVC size.                                                                                                                    |
+| `config.diskSize`               | string | Persist block PVC size.                                                                                                           |
 | `config.cpu`                    | string | Pod CPU request/limit.                                                                                                            |
 | `config.memory`                 | string | Pod memory request/limit.                                                                                                         |
 | `config.ephemeralStorage`       | string | Pod ephemeral-storage request/limit.                                                                                              |
-| `config.nodeSelector`           | object | Node selector for home volume attachment. Empty (default): pens can attach the home PVC to any node.                              |
-| `config.storageClass`           | string | Home PVC storage class. Empty (default): the cluster's default StorageClass applies.                                              |
+| `config.nodeSelector`           | object | Node selector for persist block volume attachment. Empty (default): pens can attach the block PVC to any node.                    |
+| `config.storageClass`           | string | Persist block PVC storage class. Empty (default): the cluster's default StorageClass applies.                                     |
 | `config.serviceAnnotations`     | object | Annotations on every pen Service (tailscale L4 exposure). The `tailscale.com/hostname` annotation is set per pen by the operator. |
 | `config.tailnetDomain`          | string | Informational tailnet domain (`TAILNET_HOSTNAME` env, logged hostnames).                                                          |
 | `config.imagePullPolicy`        | string | Pod image pull policy.                                                                                                            |
@@ -61,6 +61,17 @@ extensions.
 | `operatorConfig.egressHosts`    | list   | Approved egress FQDNs. A pen with egress enabled can reach these hosts. Empty: no per-pen egress policy.                          |
 
 ## Upgrade
+
+### Version 0.5.5
+
+The operator config key `config.homeSize` is renamed `config.diskSize`, and
+the Pen spec field `homeSize` is renamed `diskSize`. The value and behavior
+are unchanged; the field sizes the pen's persistent storage, which this
+release line moves onto a block disk.
+
+On upgrade: set `config.diskSize` in your values and remove `config.homeSize`
+(a plain `helm upgrade` keeps working, but the old key no longer does
+anything). Pens keep their size.
 
 ### Version 0.5.4
 

@@ -70,7 +70,7 @@ func TestCRDStatusSubresourceAndFields(t *testing.T) {
 	props, _ := opens["properties"].(map[string]any)
 	specProps, _ := props["spec"].(map[string]any)
 	specFields, _ := specProps["properties"].(map[string]any)
-	for _, f := range []string{"image", "homeSize", "cpu", "memory"} {
+	for _, f := range []string{"image", "diskSize", "cpu", "memory"} {
 		if _, ok := specFields[f]; !ok {
 			t.Errorf("spec field %q missing from CRD schema", f)
 		}

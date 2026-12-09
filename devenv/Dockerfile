@@ -16,13 +16,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 # openssh-server (key-only ssh endpoint) + sudo (the setup service grants
 # the dev user passwordless sudo) + systemd (PID 1: the pen boots like a
 # small machine — the bootstrap is a oneshot service, dockerd and sshd are
-# services, see pen-setup.service). Unpinned on purpose: a dev toolchain
-# image tracks distro current (hadolint DL3008 suppressed below).
+# services, see pen-setup.service) + xfsprogs (the entrypoint formats and
+# grows the per-pen persist block disk, /dev/persist). Unpinned on purpose:
+# a dev toolchain image tracks distro current (hadolint DL3008 suppressed
+# below).
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git curl build-essential htop docker.io direnv npm unzip \
-        openssh-server sudo ca-certificates \
+        openssh-server sudo ca-certificates xfsprogs \
         systemd systemd-sysv dbus dbus-user-session \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -102,19 +104,18 @@ RUN curl -fsSL https://releases.herdr.dev/app/install.sh | sh \
     && ln -sf herdr-core /usr/local/bin/hc \
     && /usr/local/bin/hc --version
 
-# kind + kubectl at the kind-node lockstep versions (the pipen-kind-node
-# base is kindest/node v1.32.2; the table in kind-node/README.md is bumped
-# with the node base) and the docker compose + buildx CLI plugins (the
-# stock docker.io package ships neither). The version checks at the end
-# fail the build if a pin breaks. Baking at build time also avoids the
-# measured virtiofs boot slowness: a per-boot install re-pays that cost on
-# every pod recreation (the /opt/pi note above).
-# Note: in-pen builds of non-empty diffs remain xattr-broken on the pen
-# class (re-verified 2026-12-08); build outside the pen and `docker load`
-# (docs/kata-pen-limits.md). buildx here is the current interface and
-# readiness for a host that fixes xattrs, not in-pen builds today.
+# kind + kubectl; the node image is stock kindest/node, pinned in
+# /usr/share/pipen/kind.yaml (bump the kubectl client with the node pin).
+# The docker compose + buildx CLI plugins come from pinned release
+# binaries (the stock docker.io package ships neither). The version
+# checks at the end fail the build if a pin breaks. Baking at build time
+# also avoids the measured virtiofs boot slowness: a per-boot install
+# re-pays that cost on every pod recreation (the /opt/pi note above).
+# Note: in-pen docker builds run on the xfs block disk; the rootfs stays
+# virtiofs, so very large single-rootfs file trees still hit the virtiofs
+# caps in docs/kata-pen-limits.md.
 RUN curl -fsSL https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o /usr/local/bin/kind \
-    && curl -fsSL https://dl.k8s.io/release/v1.32.2/bin/linux/amd64/kubectl -o /usr/local/bin/kubectl \
+    && curl -fsSL https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl -o /usr/local/bin/kubectl \
     && install -d /usr/libexec/docker/cli-plugins \
     && curl -fsSL https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64 \
         -o /usr/libexec/docker/cli-plugins/docker-buildx \
@@ -128,14 +129,11 @@ RUN curl -fsSL https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o /usr/loca
     && docker buildx version \
     && docker compose version
 
-# dockerd storage: the kata guest's root (and thus /var/lib/docker) is
-# virtiofs, which cannot host an overlayfs upperdir — the default
-# overlayfs snapshotter fails every container start with
-# "mount overlay ... invalid argument". The native snapshotter is
-# directory-based (no mounts), so it works on virtiofs.
-# native.cgroupdriver is pinned to systemd: systemd is PID 1 in the pen,
-# and the systemd driver gives every container its own scope under
-# system.slice with a delegable cgroup v2 tree.
+# dockerd storage: the docker image store is the containerd store
+# (containerd-snapshotter feature). With the per-pen block disk,
+# /var/lib/containerd is xfs, so containerd uses the overlayfs snapshotter
+# and needs no storage driver pin. Without the device (CI runc probes)
+# containerd falls back to the native snapshotter on its own.
 COPY docker-daemon.json /etc/docker/daemon.json
 COPY entrypoint.sh /usr/local/bin/pipen-entrypoint
 COPY pipen-boot /usr/local/bin/pipen-boot
@@ -145,8 +143,10 @@ COPY pipen-kind /usr/local/bin/pipen-kind
 COPY pen-env-import.service /etc/systemd/system/pen-env-import.service
 COPY pen-setup.service /etc/systemd/system/pen-setup.service
 COPY docker.service.d/override.conf /etc/systemd/system/docker.service.d/override.conf
+COPY containerd.service.d/override.conf /etc/systemd/system/containerd.service.d/override.conf
 COPY ssh.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf
 RUN chmod 0755 /usr/local/bin/pipen-entrypoint /usr/local/bin/pipen-boot /usr/local/bin/pipen-env-import /usr/local/bin/pipen-kind \
+    && chmod 0644 /etc/systemd/system/docker.service.d/override.conf /etc/systemd/system/containerd.service.d/override.conf /etc/systemd/system/ssh.service.d/override.conf \
     && ln -sf /dev/null /etc/systemd/system/systemd-modules-load.service \
     # classic daemon sshd (persistent process), not socket-activated:
     # the pen is reached over the L4 service and `pgrep -x sshd` is the

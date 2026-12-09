@@ -1,5 +1,5 @@
 // pipen-operator reconciles pens.pipen.dev/v1alpha1 Pen objects: it brings
-// each pen's home PVC, kata pod and tailnet-exposed Service up and reports
+// each pen's persist PVC, kata pod and tailnet-exposed Service up and reports
 // the result on Pen status. Cluster shape (image, node selector, storage
 // class, tailscale annotations) comes from the pipen-operator-config
 // ConfigMap in the operator's own namespace.
