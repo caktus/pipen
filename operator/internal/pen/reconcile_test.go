@@ -1324,7 +1324,7 @@ func TestReconcileMissingEphemeralStorageConverges(t *testing.T) {
 	ctr := &sandbox.Spec.PodTemplate.Spec.Containers[0]
 	delete(ctr.Resources.Requests, corev1.ResourceEphemeralStorage)
 	delete(ctr.Resources.Limits, corev1.ResourceEphemeralStorage)
-	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox, terminatingPod()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, testConfig())
 	got := getSandbox(t, c)
@@ -1354,7 +1354,7 @@ func TestReconcileConfigEphemeralChangeConvergesEmptySpecPen(t *testing.T) {
 	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
 	cfg := testConfig()
 	cfg.EphemeralStorage = "40Gi"
-	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox, terminatingPod()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, cfg)
 	got := getSandbox(t, c)
@@ -1405,16 +1405,34 @@ func suspendedSandboxWithTTL(ttl string, shutdownTime *metav1.Time) *v1beta1.San
 	return sb
 }
 
-// TestReconcileTerminatingPodDoesNotFlip: while the pod is still
+// terminatingPod returns a pod that is being deleted: a deletionTimestamp
+// and a finalizer keep it in the store, as a pod the runtime has not
+// finished tearing down.
+func terminatingPod() *corev1.Pod {
+	p := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "env-" + penName, Namespace: devNS,
+			Finalizers:        []string{"pipen.test/finalizer"},
+			DeletionTimestamp: ptrTime(time.Date(2026, 11, 24, 7, 30, 0, 0, time.UTC)),
+		},
+	}
+	p.Status.Phase = corev1.PodRunning
+	return p
+}
+
+func ptrTime(tm time.Time) *metav1.Time { return &metav1.Time{Time: tm} }
+
+// TestReconcileTerminatingPodDoesNotFlip: while the pod still exists and is
 // terminating (Suspended condition reason PodTerminating), the reconcile
-// keeps the sandbox Suspended and does not re-stamp the TTL.
+// keeps the sandbox Suspended and does not re-stamp the TTL. The flip must
+// not land while the old pod is around: it would keep the old template.
 func TestReconcileTerminatingPodDoesNotFlip(t *testing.T) {
 	pen := newPen()
 	pen.Spec.TTL = "1h"
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 7, 0, 0, 0, time.UTC))
 	sandbox := suspendedSandboxWithTTL("1h", &oldTime)
 	sandbox.Status.Conditions[0].Reason = v1beta1.SandboxReasonSuspendedPodTerminating
-	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox, terminatingPod()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC))
 	got := getSandbox(t, c)
@@ -1426,6 +1444,37 @@ func TestReconcileTerminatingPodDoesNotFlip(t *testing.T) {
 	}
 	if got.ResourceVersion != sandbox.ResourceVersion {
 		t.Errorf("sandbox updated: resourceVersion %q, want %q", got.ResourceVersion, sandbox.ResourceVersion)
+	}
+}
+
+// TestReconcileResumeFlipsWhenPodGoneButConditionLags: the CI deadlock
+// (run 48229560732, e2e "Resume restarts the pod and resets the TTL"): an
+// unpaused pen, a sandbox in Suspended mode, the pod really gone, but the
+// agent-sandbox controller's Suspended condition not yet at
+// True/PodTerminated. The condition is a mirror of the pod state that lags
+// it, and it can stay behind for minutes when the controller is slow or
+// restarting. The operator must flip on the pod's own absence, read
+// straight from the API, or it paces in Creating forever and the TTL is
+// never re-stamped.
+func TestReconcileResumeFlipsWhenPodGoneButConditionLags(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 7, 0, 0, 0, time.UTC))
+	sandbox := suspendedSandboxWithTTL("1h", &oldTime)
+	sandbox.Status.Conditions[0].Reason = v1beta1.SandboxReasonSuspendedPodTerminating
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	res := reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC))
+	got := getSandbox(t, c)
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeRunning {
+		t.Errorf("operatingMode = %q, want Running (pod gone, flip even if the condition lags)", got.Spec.OperatingMode)
+	}
+	want := "2026-11-24T09:00:00Z"
+	if got.Spec.ShutdownTime.UTC().Format(time.RFC3339) != want {
+		t.Errorf("shutdownTime = %v, want fresh %s", got.Spec.ShutdownTime, want)
+	}
+	if res.RequeueAfter != requeueCreating {
+		t.Errorf("RequeueAfter = %v, want %v so the flip is observed", res.RequeueAfter, requeueCreating)
 	}
 }
 
@@ -2363,7 +2412,7 @@ func TestCredentialsAndResourcesDivergeInOneReconcile(t *testing.T) {
 	pen.Annotations = map[string]string{credentialsAnnotationKey: "model-keys"}
 	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
 	sandbox := sandboxWithEnvResources("1h", &oldTime, "2", "4Gi", "20Gi")
-	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox}, devObjects(devNS)...)
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox, terminatingPod()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnceWith(t, c, devNS, testConfig())
 	got := getSandbox(t, c)

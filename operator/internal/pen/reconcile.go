@@ -464,10 +464,13 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 
 		// Resume detection, before the mode below is flipped: the pen is
 		// not paused, the sandbox is still in Suspended mode, and the pod
-		// is gone. The stamp is one-shot per transition because the flip
-		// lands in the same update, so the next pass already sees
+		// is really gone. The stamp is one-shot per transition because the
+		// flip lands in the same update, so the next pass already sees
 		// Running mode.
 		terminated := podTerminated(sandbox)
+		if !terminated && !pen.Spec.Paused && sandbox.Spec.OperatingMode == v1beta1.SandboxOperatingModeSuspended {
+			terminated = r.podAbsent(ctx, pen)
+		}
 		resumed := !pen.Spec.Paused && sandbox.Spec.OperatingMode == v1beta1.SandboxOperatingModeSuspended && terminated
 
 		// 1. operatingMode: Suspended while the pen is paused, or while
@@ -897,9 +900,14 @@ func applyCredentials(spec *corev1.PodSpec, secretName string) bool {
 }
 
 // podTerminated reports whether the Suspended condition says the pod is
-// gone (Status True, reason PodTerminated). The resume flip waits for
-// this state. An earlier flip keeps the old pod, so the new size never
-// applies.
+// gone (Status True, reason PodTerminated). The resume gate uses it as
+// the fast path; the condition is a mirror of the pod state that lags it,
+// and it can stay behind for minutes when the controller is slow or
+// restarting (the CI deadlock in run 48229560732: pod gone, condition
+// stuck, the pen paced in Creating for 120s and the TTL was never
+// re-stamped). The direct pod read (podAbsent) is the source of truth
+// the gate falls back to. An earlier flip keeps the old pod, so the new
+// size never applies.
 func podTerminated(sandbox *v1beta1.Sandbox) bool {
 	for _, cond := range sandbox.Status.Conditions {
 		if cond.Type == string(v1beta1.SandboxConditionSuspended) {
@@ -908,6 +916,17 @@ func podTerminated(sandbox *v1beta1.Sandbox) bool {
 		}
 	}
 	return false
+}
+
+// podAbsent reports whether the pen's pod is really gone, read straight
+// from the API (no cache). An absent pod means no pod to keep, so the
+// resume flip is safe: the controller starts the new pod from the stored
+// template. A read error counts as present; the safe side is to wait for
+// the next requeue.
+func (r *Reconciler) podAbsent(ctx context.Context, pen *v1alpha1.Pen) bool {
+	pod := &corev1.Pod{}
+	err := r.Reader.Get(ctx, types.NamespacedName{Name: podName(pen.Name), Namespace: pen.Namespace}, pod)
+	return apierrors.IsNotFound(err)
 }
 
 // resourcesDiverge reports whether the stored env container cpu or memory
