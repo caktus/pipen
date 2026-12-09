@@ -3,6 +3,18 @@ entries:
   dev-namespace:
   - apiVersion: v2
     appVersion: 0.1.0
+    created: "2026-12-09T12:24:28.116819601Z"
+    description: Provisions a per-developer pipen dev namespace (Namespace + ServiceAccount
+      + ns-scoped RBAC + SA token + ssh-key secret)
+    digest: 1c1e2fee87e1593b1a81071f9216005ec1486834907dbf1b8473b6effa5436e4
+    home: https://github.com/caktus/pipen
+    name: dev-namespace
+    type: application
+    urls:
+    - dev-namespace-0.8.1.tgz
+    version: 0.8.1
+  - apiVersion: v2
+    appVersion: 0.1.0
     created: "2026-12-07T03:59:21.716917333Z"
     description: Provisions a per-developer pipen dev namespace (Namespace + ServiceAccount
       + ns-scoped RBAC + SA token + ssh-key secret)
@@ -200,6 +212,19 @@ entries:
   pipen-operator:
   - apiVersion: v2
     appVersion: 0.2.0
+    created: "2026-12-09T12:24:28.387678704Z"
+    description: Cluster-wide pipen operator (Pen CRD + reconciler Deployment + RBAC).
+      Install exactly once per cluster; per-developer namespaces get write access
+      via the dev-namespace chart.
+    digest: f38432b2feb1058bb8941f2b8756e25e6742404eff9e4b4900b5bb9bb76f8b6d
+    home: https://github.com/caktus/pipen
+    name: pipen-operator
+    type: application
+    urls:
+    - pipen-operator-0.5.5.tgz
+    version: 0.5.5
+  - apiVersion: v2
+    appVersion: 0.2.0
     created: "2026-12-07T21:54:47.377414664Z"
     description: Cluster-wide pipen operator (Pen CRD + reconciler Deployment + RBAC).
       Install exactly once per cluster; per-developer namespaces get write access
@@ -302,4 +327,4 @@ entries:
     urls:
     - pipen-operator-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-08T00:33:37.628247952Z"
+generated: "2026-12-09T12:24:28.387773852Z"
