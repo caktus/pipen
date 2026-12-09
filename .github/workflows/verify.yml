@@ -814,6 +814,11 @@ jobs:
             --command -- sh -c 'while :; do nc -l -p 9091; done'
           kubectl -n env-ci wait --for=condition=Ready pod/np-listener --timeout=120s
           kubectl -n default wait --for=condition=Ready pod/np-client --timeout=120s
+          # settle: the kindnet netpol daemon applies a namespace policy to a
+          # pod shortly after its network is up. The first packets of a
+          # brand-new pod can slip through that window (seen on CI), so the
+          # deny assertions run after a pause, not immediately
+          sleep 10
           listener_ip=$(kubectl -n env-ci get pod np-listener -o jsonpath='{.status.podIP}')
           client_ip=$(kubectl -n default get pod np-client -o jsonpath='{.status.podIP}')
           # outside -> env pod: denied by default-deny ingress
