@@ -17,16 +17,16 @@ config:
   # A pinned date tag. The chart re-pins this when a new pen image lands
   # on main and releases.
   image: "ghcr.io/caktus/pipen:20261124-pi1.6.0"
-  # Home PVC size.
-  homeSize: "10Gi"
+  # Persist block PVC size.
+  diskSize: "10Gi"
   # Pod cpu request/limit.
   cpu: "4"
   # Pod memory request/limit.
   memory: "8Gi"
   # Pod ephemeral-storage request/limit.
   ephemeralStorage: "20Gi"
-  # Node selector: the only nodes that can attach the home volume. Empty
-  # (default): pens can attach the home PVC to any node.
+  # Node selector: the only nodes that can attach the block volume. Empty
+  # (default): pens can attach the block PVC to any node.
   nodeSelector: {}
   # Home PVC storage class. Empty (default): the cluster's default
   # StorageClass applies.

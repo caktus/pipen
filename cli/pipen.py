@@ -10,14 +10,14 @@ and tailnet Service up, reporting the result on Pen status. The dev
 token can no longer create raw (privileged) pods.
 
 Verbs:
-  up <name>    Create a Pen (spec: image/homeSize/cpu/memory/ephemeralStorage/ttl/egress)
+  up <name>    Create a Pen (spec: image/diskSize/cpu/memory/ephemeralStorage/ttl/egress)
                and wait for status ready; print the ssh line from the
                operator-assigned tailnet hostname. The default image
                is the operator's config default; pin one with --image.
-  pause <name> Stop compute and keep the Pen, home PVC, and hostname.
+  pause <name> Stop compute and keep the Pen, disk PVC, and hostname.
   resume <name> Resume a paused Pen and wait for Ready.
-  resize <name> Set the pen cpu, memory and home size. The pod restarts
-                with the new size. The home grows. A shrink is refused.
+  resize <name> Set the pen cpu, memory and disk size. The pod restarts
+                with the new size. The disk grows. A shrink is refused.
   ssh <name>   Resolve the hostname from Pen status and ssh in.
   down <name>  Delete the Pen. The operator's garbage collection removes
                the pod and Service; the home PVC and its data remain
@@ -189,7 +189,7 @@ SIZE_FACTORS = {
 }
 
 
-def home_size_bytes(value: str):
+def disk_size_bytes(value: str):
     """A Kubernetes size string (10Gi, 500M, 1024) as bytes, or None when
     the value does not parse. The operator re-checks sizes; this is the
     client-side shrink guard."""
@@ -210,7 +210,7 @@ def pen_spec(
 ) -> dict:
     """Pen spec body; an empty image leaves the operator's default."""
     spec = {
-        "homeSize": size,
+        "diskSize": size,
         "cpu": cpu,
         "memory": memory,
         "ephemeralStorage": ephemeral_storage,
@@ -412,13 +412,13 @@ def cmd_resize(args, cfg, api) -> int:
     _, body = get_pen(api, ns, env)
     spec = body.setdefault("spec", {})
     if args.size:
-        new_size = home_size_bytes(args.size)
+        new_size = disk_size_bytes(args.size)
         if new_size is None:
-            die(f"invalid home size {args.size!r}")
-        current_size = home_size_bytes(spec.get("homeSize", ""))
+            die(f"invalid disk size {args.size!r}")
+        current_size = disk_size_bytes(spec.get("diskSize", ""))
         if current_size is not None and new_size < current_size:
-            die(f"home size can only grow (pen {env} homeSize is {spec['homeSize']})")
-        spec["homeSize"] = args.size
+            die(f"disk size can only grow (pen {env} diskSize is {spec['diskSize']})")
+        spec["diskSize"] = args.size
     if args.cpu:
         spec["cpu"] = args.cpu
     if args.memory:
@@ -583,7 +583,7 @@ def main() -> int:
             "ghcr.io/caktus/pipen:20261124-pi1.6.0)"
         ),
     )
-    p_up.add_argument("--size", default="10Gi", help="home PVC size (default: 10Gi)")
+    p_up.add_argument("--size", default="10Gi", help="disk size (default: 10Gi)")
     p_up.add_argument("--cpu", default="4", help="cpu request/limit (default: 4)")
     p_up.add_argument(
         "--memory", default="8Gi", help="memory request/limit (default: 8Gi)"
@@ -625,12 +625,12 @@ def main() -> int:
     )
 
     p_resize = sub.add_parser(
-        "resize", help="resize env <name> cpu, memory or home (the pod restarts)"
+        "resize", help="resize env <name> cpu, memory or disk (the pod restarts)"
     )
     p_resize.add_argument("name")
     p_resize.add_argument("--cpu", default="", help="new cpu request/limit")
     p_resize.add_argument("--memory", default="", help="new memory request/limit")
-    p_resize.add_argument("--size", default="", help="new home PVC size (grow only)")
+    p_resize.add_argument("--size", default="", help="new disk size (grow only)")
     p_resize.add_argument(
         "--timeout",
         type=int,

@@ -50,7 +50,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 func testConfig() config.Config {
 	return config.Config{
 		Image:            "ghcr.io/caktus/pipen:latest",
-		HomeSize:         "10Gi",
+		DiskSize:         "10Gi",
 		CPU:              "4",
 		Memory:           "8Gi",
 		EphemeralStorage: "20Gi",
@@ -648,7 +648,7 @@ func TestReconcileInvalidQuantityFails(t *testing.T) {
 
 func TestReconcileSpecDefaultsAndOverride(t *testing.T) {
 	pen := newPen()
-	pen.Spec = v1alpha1.PenSpec{CPU: "8", Memory: "16Gi", HomeSize: "20Gi"}
+	pen.Spec = v1alpha1.PenSpec{CPU: "8", Memory: "16Gi", DiskSize: "20Gi"}
 	objs := append([]client.Object{ownedNS(t, devNS), pen}, devObjects(devNS)...)
 	c := newClient(t, objs...)
 	reconcileOnce(t, c)
@@ -1242,7 +1242,7 @@ func TestReconcilePausedPenGetsTemplateWithoutModeChange(t *testing.T) {
 
 // TestReconcileConfigChangeDoesNotMoveEmptySpecPen: the config defaults
 // feed pens created afterwards only. A pen that pins no cpu, memory or
-// home size keeps the size it was created with when the config changes.
+// disk size keeps the size it was created with when the config changes.
 func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	pen := newPen()
 	pen.Spec.TTL = "1h"
@@ -1252,7 +1252,7 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	cfg := testConfig()
 	cfg.CPU = "8"
 	cfg.Memory = "16Gi"
-	cfg.HomeSize = "20Gi"
+	cfg.DiskSize = "20Gi"
 	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
 	objs = append(objs, devObjects(devNS)...)
 	c := newClient(t, objs...)
@@ -1261,7 +1261,7 @@ func TestReconcileConfigChangeDoesNotMoveEmptySpecPen(t *testing.T) {
 	if gotPVC.ResourceVersion != pvc.ResourceVersion {
 		t.Errorf("pvc updated on config change: resourceVersion %q, want %q", gotPVC.ResourceVersion, pvc.ResourceVersion)
 	}
-	if _, ok := gotPVC.Annotations[homeExpandAnnotationKey]; ok {
+	if _, ok := gotPVC.Annotations[diskExpandAnnotationKey]; ok {
 		t.Error("expand stamp set on a config change, want none")
 	}
 	if gotPVC.Spec.Resources.Requests.Storage().String() != "10Gi" {
@@ -1723,10 +1723,10 @@ func TestReconcileSandboxDeleteRecreatesPod(t *testing.T) {
 
 // --- Home PVC expansion ---
 
-// homeExpandAnnotationKey is the wire key the operator stamps on a home
+// diskExpandAnnotationKey is the wire key the operator stamps on a home
 // grow. The test pins the literal key, not the production constant, so a
 // rename cannot drift from the stored value.
-const homeExpandAnnotationKey = "pipen.dev/home-expand-at"
+const diskExpandAnnotationKey = "pipen.dev/disk-expand-at"
 
 func mustQty(s string) resource.Quantity {
 	q, err := resource.ParseQuantity(s)
@@ -1789,11 +1789,11 @@ func homeGrowObjects(t *testing.T, pen *v1alpha1.Pen, pvc *corev1.PersistentVolu
 	return append(objs, devObjects(devNS)...)
 }
 
-// A larger homeSize patches the claim to the new size, stamps when the
+// A larger diskSize patches the claim to the new size, stamps when the
 // grow started, and reports the grow in the pen status (still Ready).
 func TestHomeGrowPatchesPVCAndStampsAnnotation(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC))
@@ -1802,22 +1802,22 @@ func TestHomeGrowPatchesPVCAndStampsAnnotation(t *testing.T) {
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
-	if got.Annotations[homeExpandAnnotationKey] != "2026-11-24T08:00:00Z" {
-		t.Errorf("expand stamp = %q, want 2026-11-24T08:00:00Z", got.Annotations[homeExpandAnnotationKey])
+	if got.Annotations[diskExpandAnnotationKey] != "2026-11-24T08:00:00Z" {
+		t.Errorf("expand stamp = %q, want 2026-11-24T08:00:00Z", got.Annotations[diskExpandAnnotationKey])
 	}
 	p := getPen(t, c)
 	if p.Status.Phase != v1alpha1.PhaseReady || !p.Status.Ready {
 		t.Errorf("phase = %q ready = %v, want Ready/true while the grow is in flight", p.Status.Phase, p.Status.Ready)
 	}
-	if p.Status.Message != "growing home to 20Gi" {
-		t.Errorf("message = %q, want %q", p.Status.Message, "growing home to 20Gi")
+	if p.Status.Message != "growing disk to 20Gi" {
+		t.Errorf("message = %q, want %q", p.Status.Message, "growing disk to 20Gi")
 	}
 }
 
-// A smaller homeSize fails the pen; the claim is left untouched.
+// A smaller diskSize fails the pen; the claim is left untouched.
 func TestHomeShrinkFailsGrowOnly(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "5Gi"
+	pen.Spec.DiskSize = "5Gi"
 	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnce(t, c)
@@ -1825,14 +1825,14 @@ func TestHomeShrinkFailsGrowOnly(t *testing.T) {
 	if p.Status.Phase != v1alpha1.PhaseFailed {
 		t.Errorf("phase = %q, want Failed", p.Status.Phase)
 	}
-	if !strings.Contains(p.Status.Message, "home size can only grow") {
-		t.Errorf("message = %q, want 'home size can only grow'", p.Status.Message)
+	if !strings.Contains(p.Status.Message, "disk size can only grow") {
+		t.Errorf("message = %q, want 'disk size can only grow'", p.Status.Message)
 	}
 	got := getHomePVC(t, c)
 	if got.Spec.Resources.Requests.Storage().String() != "10Gi" {
 		t.Errorf("pvc size = %s, want unchanged 10Gi", got.Spec.Resources.Requests.Storage())
 	}
-	if _, ok := got.Annotations[homeExpandAnnotationKey]; ok {
+	if _, ok := got.Annotations[diskExpandAnnotationKey]; ok {
 		t.Error("expand stamp set on a shrink, want none")
 	}
 }
@@ -1843,7 +1843,7 @@ func TestHomeShrinkFailsGrowOnly(t *testing.T) {
 func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 	run := func(t *testing.T, sc *storagev1.StorageClass, wantMsg string) {
 		pen := newPen()
-		pen.Spec.HomeSize = "20Gi"
+		pen.Spec.DiskSize = "20Gi"
 		pvc := homePVC("10Gi", "10Gi", "mayastor-2")
 		var extra []client.Object
 		if sc != nil {
@@ -1862,7 +1862,7 @@ func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 		if got.Spec.Resources.Requests.Storage().String() != "10Gi" {
 			t.Errorf("pvc size = %s, want unchanged 10Gi", got.Spec.Resources.Requests.Storage())
 		}
-		if _, ok := got.Annotations[homeExpandAnnotationKey]; ok {
+		if _, ok := got.Annotations[diskExpandAnnotationKey]; ok {
 			t.Error("expand stamp set on a failed grow, want none")
 		}
 	}
@@ -1879,9 +1879,9 @@ func TestHomeGrowFailsWhenStorageClassDisallows(t *testing.T) {
 // allow volume expansion.
 func TestHomeGrowStallFails(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("20Gi", "10Gi", "mayastor-2")
-	pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	// six minutes after the stamp: past the five-minute stall timeout
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
@@ -1889,8 +1889,8 @@ func TestHomeGrowStallFails(t *testing.T) {
 	if p.Status.Phase != v1alpha1.PhaseFailed {
 		t.Errorf("phase = %q, want Failed after a stalled grow", p.Status.Phase)
 	}
-	if !strings.Contains(p.Status.Message, "home expansion stalled") {
-		t.Errorf("message = %q, want 'home expansion stalled'", p.Status.Message)
+	if !strings.Contains(p.Status.Message, "disk expansion stalled") {
+		t.Errorf("message = %q, want 'disk expansion stalled'", p.Status.Message)
 	}
 	if !strings.Contains(p.Status.Message, "mayastor-2") {
 		t.Errorf("message = %q, want the storage class named", p.Status.Message)
@@ -1901,17 +1901,17 @@ func TestHomeGrowStallFails(t *testing.T) {
 // default instead.
 func TestHomeGrowStallFailsWithDefaultStorageClass(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("20Gi", "10Gi", "")
-	pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 	c := newClient(t, homeGrowObjects(t, pen, pvc)...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
 	p := getPen(t, c)
 	if p.Status.Phase != v1alpha1.PhaseFailed {
 		t.Errorf("phase = %q, want Failed after a stalled grow", p.Status.Phase)
 	}
-	if !strings.Contains(p.Status.Message, "home expansion stalled") {
-		t.Errorf("message = %q, want 'home expansion stalled'", p.Status.Message)
+	if !strings.Contains(p.Status.Message, "disk expansion stalled") {
+		t.Errorf("message = %q, want 'disk expansion stalled'", p.Status.Message)
 	}
 	if !strings.Contains(p.Status.Message, "default storage class") {
 		t.Errorf("message = %q, want the default storage class named", p.Status.Message)
@@ -1922,9 +1922,9 @@ func TestHomeGrowStallFailsWithDefaultStorageClass(t *testing.T) {
 // the grow message (no patch on every pass).
 func TestHomeGrowInFlightWaitsWithoutPatch(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("20Gi", "10Gi", "mayastor-2")
-	pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	before := getHomePVC(t, c)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 2, 0, 0, time.UTC))
@@ -1936,8 +1936,8 @@ func TestHomeGrowInFlightWaitsWithoutPatch(t *testing.T) {
 	if p.Status.Phase != v1alpha1.PhaseReady || !p.Status.Ready {
 		t.Errorf("phase = %q ready = %v, want Ready/true while the grow is in flight", p.Status.Phase, p.Status.Ready)
 	}
-	if p.Status.Message != "growing home to 20Gi" {
-		t.Errorf("message = %q, want %q", p.Status.Message, "growing home to 20Gi")
+	if p.Status.Message != "growing disk to 20Gi" {
+		t.Errorf("message = %q, want %q", p.Status.Message, "growing disk to 20Gi")
 	}
 }
 
@@ -1945,13 +1945,13 @@ func TestHomeGrowInFlightWaitsWithoutPatch(t *testing.T) {
 // the pen to the plain ready message.
 func TestHomeGrowCompleteClearsAnnotation(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("20Gi", "20Gi", "mayastor-2")
-	pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+	pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 1, 0, 0, time.UTC))
 	got := getHomePVC(t, c)
-	if _, ok := got.Annotations[homeExpandAnnotationKey]; ok {
+	if _, ok := got.Annotations[diskExpandAnnotationKey]; ok {
 		t.Error("expand stamp still set after the grow completed")
 	}
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
@@ -1969,7 +1969,7 @@ func TestHomeGrowCompleteClearsAnnotation(t *testing.T) {
 // An unchanged size does not touch the claim: no patch, no annotation.
 func TestHomeUnchangedSizeIsNoOp(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "10Gi"
+	pen.Spec.DiskSize = "10Gi"
 	pvc := homePVC("10Gi", "10Gi", "mayastor-2")
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	before := getHomePVC(t, c)
@@ -1978,7 +1978,7 @@ func TestHomeUnchangedSizeIsNoOp(t *testing.T) {
 	if got.ResourceVersion != before.ResourceVersion {
 		t.Errorf("pvc updated on unchanged size: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
 	}
-	if _, ok := got.Annotations[homeExpandAnnotationKey]; ok {
+	if _, ok := got.Annotations[diskExpandAnnotationKey]; ok {
 		t.Error("expand stamp set on unchanged size, want none")
 	}
 }
@@ -1991,9 +1991,9 @@ func TestHomeUnchangedSizeIsNoOp(t *testing.T) {
 func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 	t.Run("fresh stamp keeps waiting", func(t *testing.T) {
 		pen := newPen()
-		pen.Spec.HomeSize = "20Gi"
+		pen.Spec.DiskSize = "20Gi"
 		pvc := homePVC("20Gi", "", "mayastor-2") // capacity empty: not provisioned yet
-		pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 		c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 		before := getHomePVC(t, c)
 		reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 2, 0, 0, time.UTC))
@@ -2001,22 +2001,22 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 		if got.ResourceVersion != before.ResourceVersion {
 			t.Errorf("pvc updated while waiting: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
 		}
-		if got.Annotations[homeExpandAnnotationKey] != "2026-11-24T08:00:00Z" {
-			t.Errorf("expand stamp = %q, want kept 2026-11-24T08:00:00Z", got.Annotations[homeExpandAnnotationKey])
+		if got.Annotations[diskExpandAnnotationKey] != "2026-11-24T08:00:00Z" {
+			t.Errorf("expand stamp = %q, want kept 2026-11-24T08:00:00Z", got.Annotations[diskExpandAnnotationKey])
 		}
 		p := getPen(t, c)
 		if p.Status.Phase != v1alpha1.PhaseReady || !p.Status.Ready {
 			t.Errorf("phase = %q ready = %v, want Ready/true while the grow is in flight", p.Status.Phase, p.Status.Ready)
 		}
-		if p.Status.Message != "growing home to 20Gi" {
-			t.Errorf("message = %q, want %q", p.Status.Message, "growing home to 20Gi")
+		if p.Status.Message != "growing disk to 20Gi" {
+			t.Errorf("message = %q, want %q", p.Status.Message, "growing disk to 20Gi")
 		}
 	})
 	t.Run("stale stamp fails", func(t *testing.T) {
 		pen := newPen()
-		pen.Spec.HomeSize = "20Gi"
+		pen.Spec.DiskSize = "20Gi"
 		pvc := homePVC("20Gi", "", "mayastor-2") // capacity empty: the grow never bound
-		pvc.Annotations = map[string]string{homeExpandAnnotationKey: "2026-11-24T08:00:00Z"}
+		pvc.Annotations = map[string]string{diskExpandAnnotationKey: "2026-11-24T08:00:00Z"}
 		c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 		// six minutes after the stamp: past the five-minute stall timeout
 		reconcileOnceAt(t, c, devNS, testConfig(), time.Date(2026, 11, 24, 8, 6, 0, 0, time.UTC))
@@ -2024,8 +2024,8 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 		if p.Status.Phase != v1alpha1.PhaseFailed {
 			t.Errorf("phase = %q, want Failed after a stalled grow", p.Status.Phase)
 		}
-		if !strings.Contains(p.Status.Message, "home expansion stalled") {
-			t.Errorf("message = %q, want 'home expansion stalled'", p.Status.Message)
+		if !strings.Contains(p.Status.Message, "disk expansion stalled") {
+			t.Errorf("message = %q, want 'disk expansion stalled'", p.Status.Message)
 		}
 		if !strings.Contains(p.Status.Message, "mayastor-2") {
 			t.Errorf("message = %q, want the storage class named", p.Status.Message)
@@ -2038,7 +2038,7 @@ func TestHomeGrowZeroCapacityWaitsAndStalls(t *testing.T) {
 // stall timeout stays the safety net.
 func TestHomeGrowWithoutStorageClassSkipsCheck(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("10Gi", "10Gi", "") // no StorageClass object registered: a read would fail
 	c := newClient(t, homeGrowObjects(t, pen, pvc)...)
 	reconcileOnce(t, c)
@@ -2050,7 +2050,7 @@ func TestHomeGrowWithoutStorageClassSkipsCheck(t *testing.T) {
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
-	if got.Annotations[homeExpandAnnotationKey] == "" {
+	if got.Annotations[diskExpandAnnotationKey] == "" {
 		t.Error("expand stamp not set")
 	}
 }
@@ -2059,7 +2059,7 @@ func TestHomeGrowWithoutStorageClassSkipsCheck(t *testing.T) {
 // spec request, so a resize before provisioning still grows.
 func TestHomeGrowUsesSpecSizeWhenCapacityEmpty(t *testing.T) {
 	pen := newPen()
-	pen.Spec.HomeSize = "20Gi"
+	pen.Spec.DiskSize = "20Gi"
 	pvc := homePVC("10Gi", "", "mayastor-2")
 	c := newClient(t, homeGrowObjects(t, pen, pvc, storageClassObj(true))...)
 	reconcileOnce(t, c)
@@ -2067,7 +2067,7 @@ func TestHomeGrowUsesSpecSizeWhenCapacityEmpty(t *testing.T) {
 	if got.Spec.Resources.Requests.Storage().String() != "20Gi" {
 		t.Errorf("pvc size = %s, want 20Gi", got.Spec.Resources.Requests.Storage())
 	}
-	if got.Annotations[homeExpandAnnotationKey] == "" {
+	if got.Annotations[diskExpandAnnotationKey] == "" {
 		t.Error("expand stamp not set")
 	}
 }

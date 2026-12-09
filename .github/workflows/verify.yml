@@ -583,7 +583,7 @@ jobs:
           helm install operator charts/pipen-operator \
             --set image=pipen-operator:e2e \
             --set config.image=registry.k8s.io/pause:3.10 \
-            --set config.homeSize=1Gi \
+            --set config.diskSize=1Gi \
             --set config.cpu=100m \
             --set config.memory=128Mi \
             --set config.ephemeralStorage=1Gi \

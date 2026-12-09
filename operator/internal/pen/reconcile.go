@@ -1,8 +1,8 @@
-// Package pen reconciles Pen objects. For each Pen it ensures the home
+// Package pen reconciles Pen objects. For each Pen it ensures the persist block
 // PVC, the Sandbox and the tailnet-exposed Service, and reports the
 // result on Pen status. Reconcile converges the Sandbox (operatingMode,
 // shutdownTime, service, env container resources), the egress
-// NetworkPolicy, and the home PVC size (grow only). The PVC is never
+// NetworkPolicy, and the persist block PVC size (grow only). The PVC is never
 // deleted by the operator.
 package pen
 
@@ -39,10 +39,10 @@ const (
 	ownerLabelKey = "pipen.dev/owner"
 	// effectiveTTLAnnotation records the TTL used for the current shutdown time.
 	effectiveTTLAnnotation = "pipen.dev/effective-ttl"
-	// homeExpandAnnotation records when the current home expansion started
+	// diskExpandAnnotation records when the current disk expansion started
 	// (RFC3339, from the injected clock). It is set on the size patch and
 	// removed when the provisioned capacity reaches the desired size.
-	homeExpandAnnotation = "pipen.dev/home-expand-at"
+	diskExpandAnnotation = "pipen.dev/disk-expand-at"
 	// credentialsAnnotation is the pen annotation that names the
 	// credentials Secret in the pen's namespace.
 	credentialsAnnotation = "pens.pipen.dev/credentials"
@@ -54,9 +54,9 @@ const (
 	// recreated by the next pass. The sandbox controller recreates the
 	// pod from the stored podTemplate.
 	requeueReady = 30 * time.Second
-	// homeExpandStallTimeout is how long a home expansion may run before
+	// diskExpandStallTimeout is how long a disk expansion may run before
 	// the pen fails. A fixed constant, not user-configurable.
-	homeExpandStallTimeout = 5 * time.Minute
+	diskExpandStallTimeout = 5 * time.Minute
 )
 
 // Reconciler reconciles Pens using the operator's config.
@@ -117,13 +117,13 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.pending(ctx, pen, fmt.Sprintf("waiting for Secret pipen-dev-%s (admin bootstrap)", devNS))
 	}
 
-	homeSize := orDefault(pen.Spec.HomeSize, cfg.HomeSize)
+	diskSize := orDefault(pen.Spec.DiskSize, cfg.DiskSize)
 	cpu := orDefault(pen.Spec.CPU, cfg.CPU)
 	memory := orDefault(pen.Spec.Memory, cfg.Memory)
 	ephemeral := orDefault(pen.Spec.EphemeralStorage, cfg.EphemeralStorage)
-	homeQty, err := resource.ParseQuantity(homeSize)
+	diskQty, err := resource.ParseQuantity(diskSize)
 	if err != nil {
-		return r.fail(ctx, pen, fmt.Sprintf("invalid homeSize %q: %v", homeSize, err))
+		return r.fail(ctx, pen, fmt.Sprintf("invalid diskSize %q: %v", diskSize, err))
 	}
 	cpuQty, err := resource.ParseQuantity(cpu)
 	if err != nil {
@@ -138,7 +138,7 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		return r.fail(ctx, pen, fmt.Sprintf("invalid ephemeralStorage %q: %v", ephemeral, err))
 	}
 
-	growing, err := r.ensurePVC(ctx, pen, homeQty, cfg)
+	growing, err := r.ensurePVC(ctx, pen, diskQty, cfg)
 	if err != nil {
 		return r.fail(ctx, pen, err.Error())
 	}
@@ -191,8 +191,8 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 				}
 				msg := "ready"
 				if growing {
-					// The home grow runs in the background; the pen stays Ready.
-					msg = fmt.Sprintf("growing home to %s", homeQty.String())
+					// The disk grow runs in the background; the pen stays Ready.
+					msg = fmt.Sprintf("growing disk to %s", diskQty.String())
 				}
 				return r.status(ctx, pen, v1alpha1.PhaseReady, true, hostname, node, msg)
 			} else if cond.Reason == v1beta1.SandboxReasonSuspended {
@@ -252,9 +252,9 @@ func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size reso
 	key := types.NamespacedName{Name: pen.Name + "-home", Namespace: pen.Namespace}
 	pvc := &corev1.PersistentVolumeClaim{}
 	if err := r.Reader.Get(ctx, key, pvc); err == nil {
-		// A pen that pins no home size keeps the provisioned size. The
+		// A pen that pins no disk size keeps the provisioned size. The
 		// config default feeds pens created afterwards only.
-		if pen.Spec.HomeSize == "" {
+		if pen.Spec.DiskSize == "" {
 			return false, nil
 		}
 		return r.convergePVCSize(ctx, pvc, size)
@@ -286,19 +286,19 @@ func (r *Reconciler) ensurePVC(ctx context.Context, pen *v1alpha1.Pen, size reso
 	return false, nil
 }
 
-// convergePVCSize moves an existing home PVC to the desired size and
-// reports whether a grow is in flight. A shrink fails (home size can
+// convergePVCSize moves an existing persist block PVC to the desired size and
+// reports whether a grow is in flight. A shrink fails (disk size can
 // only grow). A grow patches the request once and is watched by the
 // stamp on the claim. When the provisioned capacity reaches the desired
 // size the stamp is removed.
 func (r *Reconciler) convergePVCSize(ctx context.Context, pvc *corev1.PersistentVolumeClaim, size resource.Quantity) (bool, error) {
 	switch size.Cmp(pvcCurrentSize(pvc)) {
 	case -1:
-		return false, fmt.Errorf("home size can only grow")
+		return false, fmt.Errorf("disk size can only grow")
 	case 1:
 		return r.growPVC(ctx, pvc, size)
 	}
-	if _, ok := pvc.Annotations[homeExpandAnnotation]; !ok {
+	if _, ok := pvc.Annotations[diskExpandAnnotation]; !ok {
 		return false, nil // unchanged size: no patch, no annotation
 	}
 	if q := pvc.Status.Capacity[corev1.ResourceStorage]; q.IsZero() {
@@ -308,27 +308,27 @@ func (r *Reconciler) convergePVCSize(ctx context.Context, pvc *corev1.Persistent
 		return r.growPVC(ctx, pvc, size)
 	}
 	// The provisioned capacity reached the desired size: the grow completed.
-	delete(pvc.Annotations, homeExpandAnnotation)
+	delete(pvc.Annotations, diskExpandAnnotation)
 	if err := r.Client.Update(ctx, pvc); err != nil {
 		return false, fmt.Errorf("update pvc %s: %w", pvc.Name, err)
 	}
 	return false, nil
 }
 
-// growPVC starts or watches a home grow. The first pass checks that the
+// growPVC starts or watches a disk grow. The first pass checks that the
 // storage class allows expansion, patches the request to the desired
 // size, and stamps when this grow started. A claim without a
 // StorageClassName binds to the cluster default, which this check cannot
 // read (get only, no list); the stall timeout covers that case. Later
 // passes wait for the capacity to catch up and fail when the stamp is
-// older than homeExpandStallTimeout.
+// older than diskExpandStallTimeout.
 func (r *Reconciler) growPVC(ctx context.Context, pvc *corev1.PersistentVolumeClaim, size resource.Quantity) (bool, error) {
 	specSize := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
 	if specSize.Cmp(size) == 0 {
 		// The size patch is in flight: watch the stamp.
-		if started, err := time.Parse(time.RFC3339, pvc.Annotations[homeExpandAnnotation]); err == nil {
-			if r.Now().Sub(started) > homeExpandStallTimeout {
-				return false, fmt.Errorf("home expansion stalled: %s", storageClassHint(pvc))
+		if started, err := time.Parse(time.RFC3339, pvc.Annotations[diskExpandAnnotation]); err == nil {
+			if r.Now().Sub(started) > diskExpandStallTimeout {
+				return false, fmt.Errorf("disk expansion stalled: %s", storageClassHint(pvc))
 			}
 			return true, nil
 		}
@@ -348,14 +348,14 @@ func (r *Reconciler) growPVC(ctx context.Context, pvc *corev1.PersistentVolumeCl
 	if pvc.Annotations == nil {
 		pvc.Annotations = map[string]string{}
 	}
-	pvc.Annotations[homeExpandAnnotation] = r.Now().UTC().Format(time.RFC3339)
+	pvc.Annotations[diskExpandAnnotation] = r.Now().UTC().Format(time.RFC3339)
 	if err := r.Client.Update(ctx, pvc); err != nil {
 		return false, fmt.Errorf("update pvc %s: %w", pvc.Name, err)
 	}
 	return true, nil
 }
 
-// pvcCurrentSize is the size a home resize compares against: the
+// pvcCurrentSize is the size a disk resize compares against: the
 // provisioned capacity when set, else the spec request (a claim that is
 // not provisioned yet).
 func pvcCurrentSize(pvc *corev1.PersistentVolumeClaim) resource.Quantity {
@@ -365,7 +365,7 @@ func pvcCurrentSize(pvc *corev1.PersistentVolumeClaim) resource.Quantity {
 	return pvc.Spec.Resources.Requests[corev1.ResourceStorage]
 }
 
-// storageClassHint names the likely cause of a stalled home grow: the
+// storageClassHint names the likely cause of a stalled disk grow: the
 // storage class named on the PVC, or the cluster default when the PVC
 // names none.
 func storageClassHint(pvc *corev1.PersistentVolumeClaim) string {
