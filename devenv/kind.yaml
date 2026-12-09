@@ -1,13 +1,20 @@
 # Shipped default kind config for kata pens. Used by
-# /usr/local/bin/pipen-kind, which sets
-# KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER=native before calling kind.
+# /usr/local/bin/pipen-kind.
 #
-# Minimal form, validated on a live pen on 2026-12-08 (PI-044): only the
-# pinned node image. No containerd or kubeadm patches. A restricted host
-# may need extra flags (SystemdCgroup false, cgroups-per-qos false, a
-# /dev/kmsg extraMount, a pinned older node); see docs/kata-pen-limits.md.
+# Stock kindest/node, no derivative image: /var/lib/containerd is the pen's
+# xfs block disk, so the node's containerd uses the overlayfs snapshotter
+# and needs no KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER override. The node
+# image is pulled on first use and reused from the persistent containerd
+# store on later boots (a project's own kind config with a newer node tag
+# pulls once, then reuses without re-pulling).
+#
+# The kata guest has no /dev/kmsg; the pen's entrypoint mknod's it and this
+# extraMount hands it to the node container.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
-    image: ghcr.io/caktus/pipen-kind-node:v1.32.2
+    image: kindest/node:v1.35.8
+    extraMounts:
+      - hostPath: /dev/kmsg
+        containerPath: /dev/kmsg

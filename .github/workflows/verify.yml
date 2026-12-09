@@ -171,12 +171,10 @@ jobs:
           load: true
           cache-from: type=gha,scope=pipen-image
           cache-to: type=gha,scope=pipen-image,mode=max
-      - name: Build the kind node image
-        run: docker build -t pipen-kind-node:ci kind-node/
       - name: Probe the baked toolchain
         run: |
           # the pen image must carry the baked tools and the shipped kind
-          # config: the pins come from the kind-node lockstep table
+          # config; the node image pin lives in kind.yaml
           docker run --rm --entrypoint bash pipen-dev:ci -c '
             kind --version
             kubectl version --client
@@ -576,9 +574,8 @@ jobs:
           sudo install kind /usr/local/bin/kind
       - name: Install kubectl
         run: |
-          # match the pipen-kind-node base (k8s 1.32.2, the lockstep table
-          # in kind-node/README.md)
-          kubectl_version=v1.32.2
+          # match the shipped node pin in devenv/kind.yaml
+          kubectl_version=v1.35.8
           curl -fsSL "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl" -o kubectl
           sudo install kubectl /usr/local/bin/kubectl
       - name: Install helm
@@ -586,14 +583,11 @@ jobs:
           helm_version=3.16.4
           curl -fsSL "https://get.helm.sh/helm-v${helm_version}-linux-amd64.tar.gz" | tar xz
           sudo install linux-amd64/helm /usr/local/bin/helm
-      - name: Build the pipen kind node image
-        run: |
-          # the e2e runs the shipped kind config (devenv/kind.yaml), which
-          # pins this image. Tag the local build with the pinned name so
-          # kind finds the image locally instead of pulling it from ghcr
-          docker build -t ghcr.io/caktus/pipen-kind-node:v1.32.2 kind-node/
       - name: Create the kind cluster
-        run: kind create cluster --name e2e --config devenv/kind.yaml
+        run: |
+          # the shipped kind config (devenv/kind.yaml) pins stock
+          # kindest/node, which kind pulls from Docker Hub on first use
+          kind create cluster --name e2e --config devenv/kind.yaml
       - name: Create the expandable StorageClass
         run: |
           # the kind default StorageClass (standard) does not allow volume
