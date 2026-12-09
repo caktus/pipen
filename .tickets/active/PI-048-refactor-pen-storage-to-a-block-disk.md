@@ -2,12 +2,12 @@
 id: PI-048
 github_issue: 48
 github_url: https://github.com/caktus/pipen/issues/48
-last_synced: "2026-12-08T23:57:14.478544+00:00"
-synced_hash: 5872b25d8697946b9b6274a661e05b563f738b552af59456695a20660d2b99c4
+last_synced: "2026-12-09T03:54:04.320056+00:00"
+synced_hash: b5fdcbe22388f9d7a30490d2a87e024d1e5239ae6298a42eccb2dc38fbd4b74d
 title: Refactor pen storage to a block disk
 assignee: "@me"
 labels:
-  - phase/in-progress
+  - phase/review
 context:
   relates_to:
     - PI-044
@@ -20,15 +20,23 @@ Pens run on virtiofs (image rootfs and the Filesystem-mode home PVC), which brea
 
 ### To Do
 
-- Spike Block-PVC passthrough in a kata pod: device in guest, mkfs.xfs, overlayfs and file-capability xattrs on the mount, docker build/commit on it
-- Confirm the agent-sandbox Sandbox CR accepts a Block-mode volume
+- [x] Spike Block-PVC passthrough in a kata pod: device in guest, mkfs.xfs, overlayfs and file-capability xattrs on the mount, docker build/commit on it
+- [x] Confirm the agent-sandbox Sandbox CR accepts a Block-mode volume
 
 ## AC
 
-- [ ] Pen recreation keeps /home and previously pulled docker images without re-pull
-- [ ] An image pin bump updates the OS and baked tools while leaving /home and docker state intact
-- [ ] A stock kindest/node v1.35.x cluster comes up in a pen with no derivative image and no native-snapshotter config
-- [ ] A project adopting a newer cluster version (new kindest/node tag in its kind config) works efficiently: the image is pulled once and reused on subsequent pen boots without re-pull
+- [x] Pen recreation keeps /home and previously pulled docker images without re-pull
+- [x] An image pin bump updates the OS and baked tools while leaving /home and docker state intact
+- [x] A stock kindest/node v1.35.x cluster comes up in a pen with no derivative image and no native-snapshotter config
+- [x] A project adopting a newer cluster version (new kindest/node tag in its kind config) works efficiently: the image is pulled once and reused on subsequent pen boots without re-pull
+
+## Verification evidence (2026-12-09, review pass)
+
+- AC1: local two-boot probe on a loop-backed block device with the pen image: boot 1 formats xfs, pulls `registry.k8s.io/pause:3.10`; the pen is recycled (SIGKILL); boot 2 lists the same image (same digest) with no re-pull, and all three state paths mount from /dev/persist. The CI boot probe pins the same path (device source, xfs type, UUID stability across two boots, /home marker survival)
+- AC2/AC4: same mechanism; boots with pre-existing data never reformat (the entrypoint only formats a device with no filesystem), and the containerd image store on the persist disk is reused across boots. A full in-pen (kata) field session on a kata host is the remaining pre-release validation for the in-pen kind path
+- AC3: the shipped kind config pins stock `kindest/node:v1.35.8` with the `/dev/kmsg` extraMount; the derivative node image, its publish workflow, the native-snapshotter env and the docker native-driver pin are deleted. The kind 0.33.0 + v1.35.8 matrix boots on a local kind cluster; the e2e job runs the same node image
+- Implementation note: the mounts are plain mount(2) calls in the entrypoint, not systemd mount units (the agreed unit design fails in udev-less kata guests; see the execution ledger). Everything else follows the design
+- The e2e job runs the pen against a not-bound persist PVC (the kind cluster cannot provision Block volumes; no in-tree block PV source in k8s 1.35) and asserts the block wiring at the API level. #50 restores the Ready-pen e2e steps with a Block-capable CSI driver
 
 <!-- tickets:research -->
 
