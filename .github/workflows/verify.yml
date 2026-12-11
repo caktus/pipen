@@ -766,10 +766,13 @@ jobs:
         run: |
           # A Block-incapable storage class leaves the PVC Pending and the
           # pen Creating forever. The pen status must name the stuck PVC,
-          # not a generic sandbox message
+          # not a generic sandbox message. The status switches from
+          # "provisioning" to "not bound" 60s after the PVC creation
+          # (pvcProvisioningGrace in the operator), so the loop outlasts
+          # that window
           phase=""
           msg=""
-          for i in $(seq 1 30); do
+          for i in $(seq 1 45); do
             phase=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.phase}')
             msg=$(kubectl -n env-ci get pen ci-smoke -o jsonpath='{.status.message}')
             case "$msg" in *"not bound"*) break ;; esac
