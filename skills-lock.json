@@ -1,5 +1,13 @@
 {
   "skills": {
+    "burden-first": {
+      "commit": "2e61afb6e16f9b7d365334fac349af571d46293d",
+      "computedHash": "575933b84a11b83573ff901149163165fb08f685d2b2817a0388a338aa07857d",
+      "ref": "add-backlog-and-po-skills",
+      "skillPath": "burden-first/SKILL.md",
+      "source": "caktus/skills",
+      "sourceType": "github"
+    },
     "deploying-to-kubernetes": {
       "commit": "c28e740e5476b5bf0e96d401bb1cd231aeb5241a",
       "computedHash": "7ded7a3c562cffcee52728404e70ecc27136f108caebc3c574f662e02095958f",
@@ -16,11 +24,11 @@
       "sourceType": "github"
     },
     "draft-pr": {
-      "source": "caktus/skills",
       "commit": "6ed32bc4775fc429d9b1ead29b29de8fe0d990ab",
-      "sourceType": "github",
+      "computedHash": "08a391f86abd82cd54aa6e618423f1d8779103352247d45dfc025bf30dbd9e4d",
       "skillPath": "draft-pr/SKILL.md",
-      "computedHash": "08a391f86abd82cd54aa6e618423f1d8779103352247d45dfc025bf30dbd9e4d"
+      "source": "caktus/skills",
+      "sourceType": "github"
     },
     "draft-tickets": {
       "commit": "c28e740e5476b5bf0e96d401bb1cd231aeb5241a",
@@ -155,6 +163,22 @@
       "computedHash": "5ffaa5345a90d82084587eb7a7e0fe56096160df92cf721c893850fdcae34cd0",
       "skillPath": "skills/k8s-workload-troubleshooting/SKILL.md",
       "source": "k8s-servant/k8s-skills",
+      "sourceType": "github"
+    },
+    "product-owner": {
+      "commit": "2e61afb6e16f9b7d365334fac349af571d46293d",
+      "computedHash": "9e5fcab097ae6f1cca4476719784af172cfbbd9e284411201dc8216f2311d62c",
+      "ref": "add-backlog-and-po-skills",
+      "skillPath": "product-owner/SKILL.md",
+      "source": "caktus/skills",
+      "sourceType": "github"
+    },
+    "refine-backlog": {
+      "commit": "2e61afb6e16f9b7d365334fac349af571d46293d",
+      "computedHash": "1514697810fb686b3692a1019112b29568fd83740bd6cbc65e3722abd8516c0f",
+      "ref": "add-backlog-and-po-skills",
+      "skillPath": "refine-backlog/SKILL.md",
+      "source": "caktus/skills",
       "sourceType": "github"
     },
     "simple-english": {

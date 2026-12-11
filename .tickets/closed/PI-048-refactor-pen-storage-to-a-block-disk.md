@@ -2,12 +2,12 @@
 id: PI-048
 github_issue: 48
 github_url: https://github.com/caktus/pipen/issues/48
-last_synced: "2026-12-09T03:54:04.320056+00:00"
+last_synced: "2026-12-11T21:48:18.707453+00:00"
 synced_hash: b5fdcbe22388f9d7a30490d2a87e024d1e5239ae6298a42eccb2dc38fbd4b74d
 title: Refactor pen storage to a block disk
 assignee: "@me"
 labels:
-  - phase/review
+  - phase/done
 context:
   relates_to:
     - PI-044
