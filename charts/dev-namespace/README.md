@@ -37,9 +37,11 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 - `ServiceAccount` `deploy`
 - `Role`/`RoleBinding` `deploy`: CRUD and `patch` on `pens.pipen.dev/pens`,
   `get` on
-  `pens/status`, `get` on `pods`, `get` on `pods/log`, and
-  `create, get, update, delete` on `secrets` (the developer's own pen
-  credential Secrets) (no pod, Service or PVC create, no pvc delete)
+  `pens/status`, `get` on `pods`, `get` on `pods/log`,
+  `delete` on `persistentvolumeclaims` (for `pipen down --wipe`,
+  own namespace only), and `create, get, update, delete` on `secrets`
+  (the developer's own pen credential Secrets) (no pod, Service or
+  PVC create)
 - `Role`/`RoleBinding` `pipen-operator` (in the same namespace): the
   per-namespace writes for the operator's ServiceAccount (Sandbox, Service,
   PVC, and NetworkPolicy management, pens/status update, pod reads,
