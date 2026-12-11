@@ -2,14 +2,14 @@
 id: PI-050
 github_issue: 50
 github_url: https://github.com/caktus/pipen/issues/50
-last_synced: "2026-12-11T21:48:04.701347+00:00"
+last_synced: "2026-12-11T22:54:42.768171+00:00"
 synced_hash: 92378a4cb4550cb2bb99b40a102a352b1a1f051d2b9289f8c22e1821762fa366
 title: Give the e2e cluster a Block volume so the pen e2e runs Ready
 type: Task
 assignee: "@me"
 labels:
-  - phase/draft
   - priority/p2
+  - phase/in-progress
 context:
   relates_to:
     - PI-048
