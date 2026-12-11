@@ -2490,10 +2490,11 @@ func TestReconcileLegacyTemplateDoesNotCreatePersistPVC(t *testing.T) {
 	}
 }
 
-// TestReconcileUnboundPersistPVCNamesTheClaim: while the -persist PVC is
-// not bound, the pen stays Creating and the status message names the
-// claim. A Block-incapable storage class leaves the claim Pending
-// forever, so the user needs the name to find it.
+// TestReconcileUnboundPersistPVCNamesTheClaim: an unbound -persist PVC
+// older than the provisioning grace keeps the stuck wording: the pen
+// stays Creating and the status message names the claim. A
+// Block-incapable storage class leaves the claim Pending forever, so the
+// user needs the name to find it.
 func TestReconcileUnboundPersistPVCNamesTheClaim(t *testing.T) {
 	pen := newPen()
 	pen.Spec.TTL = "1h"
@@ -2501,6 +2502,9 @@ func TestReconcileUnboundPersistPVCNamesTheClaim(t *testing.T) {
 	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
 	pvc := persistPVC("10Gi", "", "mayastor-2")
 	pvc.Status.Phase = corev1.ClaimPending
+	// Older than the provisioning grace: the stuck wording, not the
+	// transient one.
+	pvc.CreationTimestamp = metav1.NewTime(time.Date(2026, 11, 24, 7, 0, 0, 0, time.UTC))
 	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
 	objs = append(objs, devObjects(devNS)...)
 	c := newClient(t, objs...)
@@ -2515,6 +2519,101 @@ func TestReconcileUnboundPersistPVCNamesTheClaim(t *testing.T) {
 	}
 	if gotPen.Status.ShutdownAt == nil {
 		t.Error("shutdownAt not mirrored while the PVC is not bound (the CLI renders the TTL from it)")
+	}
+}
+
+// TestReconcileUnboundPersistPVCProvisioningWithinGrace: an unbound
+// -persist PVC created within the provisioning grace is the normal
+// window while the storage class creates the block volume, not a stuck
+// claim. The pen stays Creating and the status says the PVC is
+// provisioning, without the stuck wording.
+func TestReconcileUnboundPersistPVCProvisioningWithinGrace(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	// 59s before the fixed reconcile time: one second inside the grace.
+	pvc.CreationTimestamp = metav1.NewTime(time.Date(2026, 11, 24, 7, 59, 1, 0, time.UTC))
+	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseCreating {
+		t.Errorf("phase = %q, want Creating", gotPen.Status.Phase)
+	}
+	if !strings.Contains(gotPen.Status.Message, penName+"-persist") ||
+		!strings.Contains(gotPen.Status.Message, "provisioning") {
+		t.Errorf("message = %q, want it to say the PVC is provisioning", gotPen.Status.Message)
+	}
+	if strings.Contains(gotPen.Status.Message, "not bound") {
+		t.Errorf("message = %q, want no stuck wording within the grace", gotPen.Status.Message)
+	}
+	if gotPen.Status.ShutdownAt == nil {
+		t.Error("shutdownAt not mirrored while the PVC is provisioning")
+	}
+}
+
+// TestReconcileUnboundPersistPVCPastGraceByOneSecond: an unbound
+// -persist PVC one second past the provisioning grace is already
+// stuck. The pen stays Creating and the status keeps the stuck
+// wording: it names the claim and points at its events. Together with
+// the within-grace case one second on the other side, it pins the
+// 60s boundary.
+func TestReconcileUnboundPersistPVCPastGraceByOneSecond(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	// 61s before the fixed reconcile time: one second past the grace.
+	pvc.CreationTimestamp = metav1.NewTime(time.Date(2026, 11, 24, 7, 58, 59, 0, time.UTC))
+	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseCreating {
+		t.Errorf("phase = %q, want Creating", gotPen.Status.Phase)
+	}
+	if !strings.Contains(gotPen.Status.Message, penName+"-persist") ||
+		!strings.Contains(gotPen.Status.Message, "not bound") ||
+		!strings.Contains(gotPen.Status.Message, "check its events") {
+		t.Errorf("message = %q, want the stuck wording naming the claim and its events", gotPen.Status.Message)
+	}
+	if gotPen.Status.ShutdownAt == nil {
+		t.Error("shutdownAt not mirrored while the PVC is stuck")
+	}
+}
+
+// TestReconcileUnboundPersistPVCStuckPastGrace: an unbound -persist PVC
+// older than the provisioning grace is stuck. The pen stays Creating and
+// the status keeps the stuck wording: it names the claim and points at
+// its events.
+func TestReconcileUnboundPersistPVCStuckPastGrace(t *testing.T) {
+	pen := newPen()
+	pen.Spec.TTL = "1h"
+	oldTime := metav1.NewTime(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
+	sandbox := sandboxWithEnvResources("1h", &oldTime, "4", "8Gi", "20Gi")
+	pvc := persistPVC("10Gi", "", "mayastor-2")
+	pvc.Status.Phase = corev1.ClaimPending
+	// 2h before the fixed reconcile time: past the grace.
+	pvc.CreationTimestamp = metav1.NewTime(time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC))
+	objs := []client.Object{ownedNS(t, devNS), pen, sandbox, pvc, storageClassObj(true), svcWithIngress("", "")}
+	objs = append(objs, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnceWith(t, c, devNS, testConfig())
+	gotPen := getPen(t, c)
+	if gotPen.Status.Phase != v1alpha1.PhaseCreating {
+		t.Errorf("phase = %q, want Creating", gotPen.Status.Phase)
+	}
+	if !strings.Contains(gotPen.Status.Message, penName+"-persist") ||
+		!strings.Contains(gotPen.Status.Message, "not bound") ||
+		!strings.Contains(gotPen.Status.Message, "check its events") {
+		t.Errorf("message = %q, want the stuck wording naming the claim and its events", gotPen.Status.Message)
 	}
 }
 
