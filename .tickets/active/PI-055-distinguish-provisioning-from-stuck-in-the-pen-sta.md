@@ -2,8 +2,8 @@
 id: PI-055
 github_issue: 55
 github_url: https://github.com/caktus/pipen/issues/55
-last_synced: "2026-12-11T17:27:42.191426+00:00"
-synced_hash: 9f4c02cd65d4ddf388bb36568847606d85b61dcc84756127688b2c64a1dcaeb4
+last_synced: "2026-12-11T17:37:42.638632+00:00"
+synced_hash: 47c74cd5d902d1a5a75361e5d795d81c4282aa82249a474f340d14484c12cedb
 title: Distinguish provisioning from stuck in the pen status
 type: Bug
 assignee: "@me"
