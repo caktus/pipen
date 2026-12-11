@@ -52,3 +52,38 @@ Spike result (2026-12-11, throwaway kind cluster from devenv/kind.yaml, kindest/
 - A/B reference check: the stock hostpath.csi.k8s.io driver registers on the same node with the same plugins_registry path, from the stock kubernetes-1.35 manifest of csi-driver-host-path v1.19.0. The stock image is registry.k8s.io/sig-storage/hostpathplugin (not csi-driver-host-path), which is why the PI-048 pass found no tag
 - The CSIDriver object must set attachRequired: false: the driver has no controller, and the default (true) would leave the volume unattached
 - Full publish path verified on the node: a loop file made with truncate -s 2G (the node coreutils truncate rejects the Gi suffix, so the 2G form works) and losetup -f --show, a static PV with volumeMode Block and volumeAttributes.device=/dev/loopN, a 1Gi Block PVC that binds to it, and a privileged pod with a volumeDevices entry that reads /dev/persist (brw-r-----, the loop major:minor)
+
+<!-- tickets:plan -->
+
+Disk-resize e2e: option (a). The e2e asserts the grow stamp, and lets
+the pen fail on the stall timeout. The driver gets no controller
+expand.
+
+The e2e asks for a 2Gi grow (CLI resize --size 2Gi) after the resume,
+asserts the operator's grow stamp on the persist PVC
+(pipen.dev/disk-expand-at), then waits for the pen to fail on the
+operator's 5 min stall timeout. The pen stays Ready while the grow is
+in flight, so the step tests the honest-status path: a stuck grow
+reports Failed with "disk expansion stalled". It does not hang.
+
+Why not option (b), the controller expand:
+
+- The e2e pen runs the pause image. It never mounts or resizes the
+  filesystem, so a completed expansion cannot be verified in this job.
+  The in-pen grow (the filesystem resize on boot) is already proven by
+  the boot probe, which gives the pen image a real loop device
+- (b) adds a controller RPC to the driver, a resizer deployment in the
+  job, and one more external image, to prove only that the PVC
+  capacity field moves
+- (a) is e2e script only: no driver code, no new images. It tests the
+  operator's grow path end to end (the storage class check, the PVC
+  patch, the stamp, the stall timeout) against a real API server and a
+  real storage class
+
+The stall step costs about 6 min of the 30 min job. It runs after the
+resume, because a stalled grow fails the pen on every reconcile, and
+the pause and resume steps need a healthy pen.
+
+The PI-055 not-bound e2e step is retired with this change: the cluster
+is Block-capable now, so the stuck wording is covered by the operator
+unit tests in reconcile_test.go.
