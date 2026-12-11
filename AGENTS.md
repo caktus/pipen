@@ -2,6 +2,8 @@
 
 Conventions for agents working in this repo.
 
+Product purpose and current priorities: see PRODUCT.md.
+
 ## Commit messages
 
 Use Conventional Commits and Simple English (the `simple-english` skill, Plain mode).

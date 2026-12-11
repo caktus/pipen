@@ -2,13 +2,14 @@
 id: PI-050
 github_issue: 50
 github_url: https://github.com/caktus/pipen/issues/50
-last_synced: "2026-12-09T03:54:20.982312+00:00"
-synced_hash: f2f379314be6dc3b0ac2209e95fd84a3567541ac932523559fb37c9241d94fcc
+last_synced: "2026-12-11T21:48:04.701347+00:00"
+synced_hash: 92378a4cb4550cb2bb99b40a102a352b1a1f051d2b9289f8c22e1821762fa366
 title: Give the e2e cluster a Block volume so the pen e2e runs Ready
 type: Task
 assignee: "@me"
 labels:
   - phase/draft
+  - priority/p2
 context:
   relates_to:
     - PI-048
@@ -20,9 +21,12 @@ PI-048 moved pen storage to a Block-mode PVC. The e2e cluster (kind) cannot prov
 
 ### To Do
 
-- Work out why the kind-node kubelet did not register the minimal static CSI driver (tools/e2e-block-csi) in local probing: the registration socket exists and the registrar ran, but the kubelet shows no driver activity. A/B against a stock csi-driver-host-path needs a working image tag first
-- Once the driver registers: wire the driver and a loop device into the e2e job and restore the Ready-pen steps (pod Ready, the ingress hostname, the cpu/memory resize, the credentials Ready check, the resume Ready check)
-- Decide the disk-resize e2e: a static loop volume cannot expand. Options: assert the grow stamp and let the pen fail on the stall timeout, or give the driver a controller expand
+Work in this order; each step is independently verifiable.
+
+1. Spike: get the minimal static CSI driver (tools/e2e-block-csi) registering on the kind node. In local probing the registration socket exists and the registrar ran, but the kubelet shows no driver activity. A/B against a stock csi-driver-host-path needs a working image tag first. Record the finding in the research section
+2. Wire the driver and a loop device into the e2e job in verify.yml: build the driver image from tools/e2e-block-csi/Dockerfile, create the loop device on the kind node (docker exec), create the CSIDriver object and a static PV
+3. Restore the Ready-pen steps: pod Ready wait, the ingress hostname assert, the credentials Ready check, the resume Ready check, and the cpu/memory resize step
+4. Decide the disk-resize e2e: a static loop volume cannot expand. Options: assert the grow stamp and let the pen fail on the stall timeout, or give the driver a controller expand
 
 ## AC
 

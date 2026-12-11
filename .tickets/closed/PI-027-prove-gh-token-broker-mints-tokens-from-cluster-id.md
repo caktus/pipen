@@ -2,13 +2,13 @@
 id: PI-027
 github_issue: 27
 github_url: https://github.com/caktus/pipen/issues/27
-last_synced: "2026-12-07T18:35:45.364887+00:00"
+last_synced: "2026-12-11T21:48:13.597087+00:00"
 synced_hash: 8aadd0010655aab73d3d5bd842b25b74490e127570c4a9329858b4bf063bdb43
 title: Prove gh-token-broker mints tokens from cluster identity
 type: Task
 assignee: "@me"
 labels:
-  - phase/in-progress
+  - phase/done
 context:
   relates_to: []
 ---
