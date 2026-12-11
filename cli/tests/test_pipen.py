@@ -37,6 +37,9 @@ class FakeApi:
         path = f"/apis/pens.pipen.dev/v1alpha1/namespaces/{ns}/pens"
         return path if not name else f"{path}/{name}"
 
+    def ns_path(self, ns, suffix):
+        return f"/api/v1/namespaces/{ns}{suffix}"
+
 
 def run_cli(argv, api, config=CONFIG):
     with (
@@ -885,16 +888,89 @@ class ConfigCommandTest(unittest.TestCase):
 
 
 class DownTest(unittest.TestCase):
-    def test_down_prints_the_persist_pvc_names(self):
-        api = FakeApi([(200, {})])
+    PVC_PATH = "/api/v1/namespaces/tobias/persistentvolumeclaims/tobias-smoke-persist"
+
+    def run_down(self, argv, responses):
+        api = FakeApi(responses)
         out = io.StringIO()
         with mock.patch.object(sys, "stdout", out):
-            result = run_cli(["down", "tobias-smoke"], api)
+            result = run_cli(argv, api)
+        return result, api.requests, out.getvalue()
+
+    def test_down_without_wipe_deletes_only_the_pen(self):
+        result, requests, _ = self.run_down(["down", "tobias-smoke"], [(200, {})])
 
         self.assertEqual(result, 0)
-        text = out.getvalue()
+        self.assertEqual(requests, [("DELETE", PEN_PATH, None)])
+
+    def test_down_without_wipe_prints_the_wipe_command(self):
+        result, _, text = self.run_down(["down", "tobias-smoke"], [(200, {})])
+
+        self.assertEqual(result, 0)
         self.assertIn("PVC tobias-smoke-persist (and its data) remains", text)
-        self.assertIn("delete pvc tobias-smoke-persist", text)
+        self.assertIn("pipen down tobias-smoke --wipe", text)
+        self.assertNotIn("kubectl", text)
+
+    def test_down_wipe_deletes_the_pen_then_the_pvc(self):
+        result, requests, text = self.run_down(
+            ["down", "tobias-smoke", "--wipe"], [(200, {}), (200, {})]
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            requests,
+            [
+                ("DELETE", PEN_PATH, None),
+                ("DELETE", self.PVC_PATH, None),
+            ],
+        )
+        self.assertIn("PVC tobias-smoke-persist (and its data) is gone", text)
+
+    def test_down_wipe_uses_the_resolved_env_name(self):
+        result, requests, _ = self.run_down(
+            ["down", "smoke", "--wipe"], [(200, {}), (200, {})]
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(requests[0][1], PEN_PATH)
+        self.assertEqual(requests[1][1], self.PVC_PATH)
+
+    def test_down_wipe_succeeds_when_the_pen_is_already_gone(self):
+        result, requests, _ = self.run_down(
+            ["down", "tobias-smoke", "--wipe"], [(404, {}), (200, {})]
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(len(requests), 2)
+
+    def test_down_wipe_succeeds_when_the_pvc_is_already_gone(self):
+        result, _, text = self.run_down(
+            ["down", "tobias-smoke", "--wipe"], [(200, {}), (404, {})]
+        )
+
+        self.assertEqual(result, 0)
+        self.assertIn("did not exist", text)
+
+    def test_down_wipe_aborts_on_a_pen_delete_error_before_the_pvc(self):
+        api = FakeApi([(403, {"message": "forbidden"})])
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            with self.assertRaises(SystemExit) as ctx:
+                run_cli(["down", "tobias-smoke", "--wipe"], api)
+
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(api.requests, [("DELETE", PEN_PATH, None)])
+        self.assertIn("pen delete failed", err.getvalue())
+
+    def test_down_wipe_fails_on_a_pvc_delete_error(self):
+        api = FakeApi([(200, {}), (403, {"message": "forbidden"})])
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            with self.assertRaises(SystemExit) as ctx:
+                run_cli(["down", "tobias-smoke", "--wipe"], api)
+
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertIn("PVC delete failed", err.getvalue())
 
 
 if __name__ == "__main__":

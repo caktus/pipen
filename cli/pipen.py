@@ -20,8 +20,10 @@ Verbs:
                 with the new size. The disk grows. A shrink is refused.
   ssh <name>   Resolve the hostname from Pen status and ssh in.
   down <name>  Delete the Pen. The operator's garbage collection removes
-               the pod and Service; the persist block PVC and its data
-               remain (admin wipe: kubectl -n <ns> delete pvc <name>-persist).
+               the pod and Service. The persist block PVC and its data
+               remain. With --wipe the persist PVC goes too (the disk
+               data is gone). A 404 on either delete counts as done, so
+               the command is safe to run twice.
   ls           List Pens in the dev namespace (phase/TTL/node/hostname).
   logs <name>  Stream the env pod logs.
   config       Write the CLI config file (admin bootstrap; refuses to
@@ -468,10 +470,23 @@ def cmd_down(args, cfg, api) -> int:
     # 404 = already gone (an external delete, or a second `down`)
     if status not in (200, 202, 404):
         die(f"pen delete failed: HTTP {status} {body}")
-    print(
-        f"pipen: env {env} down. PVC {env}-persist (and its data) remains in ns {ns}."
-    )
-    print(f"pipen: admin data wipe: kubectl -n {ns} delete pvc {env}-persist")
+    if args.wipe:
+        status, body = api.request(
+            "DELETE", api.ns_path(ns, f"/persistentvolumeclaims/{env}-persist")
+        )
+        # 404 = the PVC never existed (a legacy pen whose disk is still the
+        # -home PVC) or is already gone (a second `--wipe`)
+        if status not in (200, 202, 404):
+            die(f"PVC delete failed: {env}-persist HTTP {status} {body}")
+        if status == 404:
+            print(f"pipen: env {env} down. PVC {env}-persist did not exist.")
+        else:
+            print(f"pipen: env {env} down. PVC {env}-persist (and its data) is gone.")
+    else:
+        print(
+            f"pipen: env {env} down. PVC {env}-persist (and its data) remains in ns {ns}."
+        )
+        print(f"pipen: to wipe the disk data: pipen down {env} --wipe")
     return 0
 
 
@@ -648,6 +663,11 @@ def main() -> int:
 
     p_down = sub.add_parser("down", help="tear down env <name> (keeps the PVC + data)")
     p_down.add_argument("name")
+    p_down.add_argument(
+        "--wipe",
+        action="store_true",
+        help="delete the persist PVC (and its disk data) with the pen",
+    )
 
     p_config = sub.add_parser(
         "config",
