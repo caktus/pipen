@@ -155,9 +155,12 @@ An admin bootstraps you once (see Admins) and gives you the
 - A broken persist disk (partially formatted after a crash, or a storage
   class that cannot provision Block volumes) stops the pen's setup while
   the daemons still start, so the pen can report Ready while ssh is a
-  black hole. Inside the pen, `systemctl status pen-setup` says why. A
-  stuck `persist PVC <name>-persist is not bound` in the pen status means
-  the storage class does not support Block volumes
+  black hole. Inside the pen, `systemctl status pen-setup` says why. For
+  the first minute after the persist PVC is created, the pen status says
+  `persist PVC <name>-persist is provisioning`. The storage class is
+  still creating the block volume. A stuck
+  `persist PVC <name>-persist is not bound` in the pen status after that
+  minute means the storage class does not support Block volumes
 
 ### ssh host keys
 
