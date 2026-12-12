@@ -3,6 +3,18 @@ entries:
   dev-namespace:
   - apiVersion: v2
     appVersion: 0.1.0
+    created: "2026-12-12T14:33:21.963765794Z"
+    description: Provisions a per-developer pipen dev namespace (Namespace + ServiceAccount
+      + ns-scoped RBAC + SA token + ssh-key secret)
+    digest: e51973452911f1921ba5f51235cb10e81f1c17ee5e36426d0996ce8f326a2b10
+    home: https://github.com/caktus/pipen
+    name: dev-namespace
+    type: application
+    urls:
+    - dev-namespace-0.8.2.tgz
+    version: 0.8.2
+  - apiVersion: v2
+    appVersion: 0.1.0
     created: "2026-12-09T12:24:28.116819601Z"
     description: Provisions a per-developer pipen dev namespace (Namespace + ServiceAccount
       + ns-scoped RBAC + SA token + ssh-key secret)
@@ -327,4 +339,4 @@ entries:
     urls:
     - pipen-operator-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-09T12:24:28.387773852Z"
+generated: "2026-12-12T14:33:21.963880952Z"
