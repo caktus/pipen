@@ -2,12 +2,12 @@
 id: PI-054
 github_issue: 54
 github_url: https://github.com/caktus/pipen/issues/54
-last_synced: "2026-12-11T22:55:40.869811+00:00"
+last_synced: "2026-12-12T00:17:46.163706+00:00"
 synced_hash: a70f0383a547eb3ea2be75f6002a08f9c9a51d49175c1d45c131818d1af4d495
 title: Add commit SHA to published image tags
 labels:
   - priority/p2
-  - phase/in-progress
+  - phase/review
 context:
   relates_to: []
 ---
