@@ -16,6 +16,8 @@
 # tested by test.sh against committed fixtures.
 set -euo pipefail
 
+: "${GITHUB_TOKEN:?GITHUB_TOKEN is not set; the workflow step must provide it}"
+
 org="caktus"
 pkg="${IMAGE##*/}"
 base="https://api.github.com/orgs/${org}/packages/container/${pkg}/versions"

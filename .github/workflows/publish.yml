@@ -100,4 +100,7 @@ jobs:
 
       - name: Prune date tags (keep the 14 newest)
         if: env.changed == 'true'
+        # prune.sh reads GITHUB_TOKEN; provide it explicitly, the runner does not expose it to the child script
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash tools/ghcr-prune/prune.sh
