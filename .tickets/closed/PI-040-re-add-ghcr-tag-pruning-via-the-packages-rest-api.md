@@ -2,14 +2,14 @@
 id: PI-040
 github_issue: 40
 github_url: https://github.com/caktus/pipen/issues/40
-last_synced: "2026-12-08T01:40:23.053113+00:00"
+last_synced: "2026-12-12T14:43:08.220671+00:00"
 synced_hash: 0f92b29ee3bcf373b61948176527322c57aa816ba0e112bc6f9cef84577de688
 title: Re-add GHCR tag pruning via the packages REST API
 type: Feature
 assignee: "@me"
 labels:
   - priority/p3
-  - phase/plan-ready
+  - phase/done
 context:
   relates_to: []
 ---
@@ -63,4 +63,4 @@ Options considered for old-tag cleanup on GHCR:
    - For each line: `curl -fsSL -X DELETE .../versions/<id>` with the same headers, then `sleep 1`.
    - Restores the keep-14 wording in the workflow headers and in README Admins steps 1 and 2.
 2. Verify before merging: `bash -n` on the step, a fixture test of the jq selection (over-retained versions, a latest-only version, two pages), pre-commit. The jq program must be tested in isolation; the reverted draft had a missing paren that only a direct `jq` run caught.
-3. Merge, then watch the next publish run with a changed image. The first deletes are the 4+ oldest tags per package, which doubles as the backlog cleanup. If a version has more than 5,000 downloads the DELETE returns 422 and the job fails red; in that case skip that version in the selection or delete it in the UI.
+3. Merge, then watch the next publish run with a changed image. The first deletes are the 4+ oldest tags per package, which doubles as the backlog cleanup. A 422 is tolerated: the step prints a warning naming the tag and continues, and a person deletes the version in the UI. Any other error fails the step.

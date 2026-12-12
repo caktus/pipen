@@ -48,6 +48,15 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      # Fixture test for the ghcr-prune jq selection program. Runs only
+      # when the tool changes; jq lives on the machine (or CI).
+      - id: ghcr-prune-fixture-test
+        name: ghcr-prune jq fixture test
+        entry: bash tools/ghcr-prune/test.sh
+        language: system
+        files: ^tools/ghcr-prune/
+        pass_filenames: false
+
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1
     hooks:
