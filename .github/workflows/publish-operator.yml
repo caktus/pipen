@@ -3,7 +3,8 @@
 # On every merge to main, nightly, and on manual dispatch: build operator/
 # with no cache, compare the layer digests against the current :latest,
 # and push only when the content changed. Pushed tags:
-# YYYYMMDD and :latest. See README.md (Admins, step 2).
+# YYYYMMDD-<commit-sha> and :latest. The commit SHA is GITHUB_SHA, the
+# commit the image is built from. See README.md (Admins, step 2).
 #
 # No pull_request trigger: a PR run must not publish unmerged code.
 #
@@ -45,12 +46,15 @@ jobs:
           docker buildx build --no-cache --load \
             -t pipen-operator:candidate operator/
 
-      - name: Build the tag from the date
+      - name: Build the tag from the date and the commit SHA
         run: |
           # the operator image carries no pi version, so the tag is the
-          # UTC date only
-          echo "tag=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
-          echo "tag: $(date -u +%Y%m%d)"
+          # UTC date plus a 7-character prefix of the commit SHA
+          # (GITHUB_SHA). One package publishes at most once a day, so the
+          # date plus the short SHA keeps a re-publish of a different commit
+          # on the same day on its own tag
+          echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "tag: $(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
 
       - name: Compare layer digests against the current latest
         run: |
