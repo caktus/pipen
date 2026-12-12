@@ -298,10 +298,13 @@ The dev image builds in this repo's GitHub Actions workflow
 (`.github/workflows/publish.yml`) on every merge to main, nightly at 04:00
 UTC, and on manual dispatch (Actions tab). It pushes to the GHCR package
 `ghcr.io/caktus/pipen`. Tags are
-`YYYYMMDD-pi<pi-version>` (for example `20261121-pi1.6.0`) plus `latest`.
-The version part comes from the pi-dev the image actually carries. A new tag
-appears only when the image content changed. Date tags accumulate, because
-GHCR does not support manifest deletion.
+`YYYYMMDD-pi<pi-version>-<commit-sha>` plus `latest`. The tag keeps the
+`YYYYMMDD` date prefix. The `<pi-version>` part comes from the pi-dev the
+image actually carries. The `<commit-sha>` part is the first 7 characters
+of the SHA of the commit the image was built from. A new tag appears only
+when the image content changed. Date tags accumulate, because GHCR does not support
+manifest deletion. Old tags keep working in their old shape. Only publishes
+after this change carry the commit SHA.
 
 One-time setup: open the package page for `caktus/pipen` and set its
 visibility to **public**. GitHub creates packages pushed this way as private
@@ -318,10 +321,12 @@ There is no in-cluster registry and no image build on a node anymore.
 The operator image is published to the GHCR package
 `ghcr.io/caktus/pipen-operator` by this repo's GitHub Actions workflow
 (`.github/workflows/publish-operator.yml`) on every merge to main, nightly
-at 04:00 UTC, and on manual dispatch (Actions tab). Tags are the UTC date
-(`YYYYMMDD`) plus `latest`. A new tag appears only when the image content
-changed. Date tags accumulate, because GHCR does not support manifest
-deletion.
+at 04:00 UTC, and on manual dispatch (Actions tab). Tags are
+`YYYYMMDD-<commit-sha>` plus `latest`. The `<commit-sha>` part is the
+first 7 characters of the SHA of the commit the image was built from.
+A new tag appears only when the image content changed. Date tags accumulate, because GHCR does not support
+manifest deletion. Old tags keep working in their old shape. Only publishes
+after this change carry the commit SHA.
 The chart defaults to `ghcr.io/caktus/pipen-operator:latest`, so the
 install needs no `--set image`. The operator pod always pulls `latest`
 tags and uses `IfNotPresent` for pinned tags.
@@ -544,7 +549,9 @@ pipen config --out .pipen-<dev>.yaml \
   and warns when it is `latest` or has no tag. Without the key and
   without `--image`, the image is the operator default. `pipen up`
   warns that the CLI cannot make sure that it is pinned
-- `operator_version`: the operator image tag (a UTC date, or `latest`)
+- `operator_version`: the operator image tag (a UTC date plus the first
+  7 characters of the commit SHA for new tags, or a UTC date only for
+  tags published before this change, or `latest`)
 - `chart_version`: the dev-namespace chart version, the chart
   installed for the pen namespace
 

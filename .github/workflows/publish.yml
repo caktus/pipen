@@ -3,7 +3,8 @@
 # On every merge to main, nightly, and on manual dispatch: build devenv/
 # with no cache, compare the layer digests against the current :latest,
 # and push only when the content changed. Pushed tags:
-# YYYYMMDD-pi<pi-version> and :latest. See README.md (Admins, step 1).
+# YYYYMMDD-pi<pi-version>-<commit-sha> and :latest. The commit SHA is
+# GITHUB_SHA, the commit the image is built from. See README.md (Admins, step 1).
 #
 # No pull_request trigger: a PR run must not publish unmerged code.
 #
@@ -45,18 +46,22 @@ jobs:
           docker buildx build --no-cache --load \
             -t pipen-dev:candidate devenv/
 
-      - name: Build the tag from the date and the pi-dev version
+      - name: Build the tag from the date, the pi-dev version, and the commit SHA
         run: |
           # the version comes from the built image, so the tag always names
           # the pi-dev that the image actually carries
+          # the tag is the UTC date, the pi-dev version, and a 7-character
+          # prefix of the commit SHA (GITHUB_SHA). One package publishes at
+          # most once a day, so the date plus the short SHA keeps a
+          # re-publish of a different commit on the same day on its own tag
           version=$(docker run --rm --entrypoint pi pipen-dev:candidate --version \
             | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)
           if [ -z "$version" ]; then
             echo "could not read the pi version from the image" >&2
             exit 1
           fi
-          echo "tag=$(date -u +%Y%m%d)-pi${version}" >> "$GITHUB_ENV"
-          echo "tag: $(date -u +%Y%m%d)-pi${version}"
+          echo "tag=$(date -u +%Y%m%d)-pi${version}-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "tag: $(date -u +%Y%m%d)-pi${version}-${GITHUB_SHA:0:7}"
 
       - name: Compare layer digests against the current latest
         run: |
