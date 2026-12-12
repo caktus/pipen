@@ -4,7 +4,8 @@
 # with no cache, compare the layer digests against the current :latest,
 # and push only when the content changed. Pushed tags:
 # YYYYMMDD-<commit-sha> and :latest. The commit SHA is GITHUB_SHA, the
-# commit the image is built from. See README.md (Admins, step 2).
+# commit the image is built from. The workflow keeps the 14 newest date
+# tags and deletes the rest. See README.md (Admins, step 2).
 #
 # No pull_request trigger: a PR run must not publish unmerged code.
 #
@@ -89,3 +90,7 @@ jobs:
           docker tag pipen-operator:candidate "${IMAGE}:latest"
           docker push "${IMAGE}:${tag}"
           docker push "${IMAGE}:latest"
+
+      - name: Prune date tags (keep the 14 newest)
+        if: env.changed == 'true'
+        run: bash tools/ghcr-prune/prune.sh
