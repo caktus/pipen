@@ -2,14 +2,14 @@
 id: PI-050
 github_issue: 50
 github_url: https://github.com/caktus/pipen/issues/50
-last_synced: "2026-12-11T21:48:04.701347+00:00"
+last_synced: "2026-12-11T23:58:41.941769+00:00"
 synced_hash: 92378a4cb4550cb2bb99b40a102a352b1a1f051d2b9289f8c22e1821762fa366
 title: Give the e2e cluster a Block volume so the pen e2e runs Ready
 type: Task
 assignee: "@me"
 labels:
-  - phase/draft
   - priority/p2
+  - phase/review
 context:
   relates_to:
     - PI-048
@@ -43,3 +43,47 @@ Evidence from the PI-048 review pass (local kind cluster, stock kindest/node v1.
 - The plan's original static file PV also used `kind exec`, which is not a kind command (the kind CLI has no exec subcommand); the kind node is a docker container and `docker exec <node>` is the way in
 - tools/e2e-block-csi (a minimal static block CSI driver, ~150 lines, committed with PI-048) builds and serves the CSI socket, and a csi-node-driver-registrar sidecar writes its registration socket. The kind-node kubelet never registered the driver in local probing. The A/B with the stock csi-driver-host-path was inconclusive (image tag not found)
 - The kind node image has /usr/sbin/losetup and working loop devices; it has no mknod or mkfs
+
+Spike result (2026-12-11, throwaway kind cluster from devenv/kind.yaml, kindest/node v1.35.8, kind 0.33.0, docker 29):
+
+- Root cause of the missing registration: the k8s 1.35 kubelet watches /var/lib/kubelet/plugins_registry for CSI registration sockets. The kubelet source (pkg/kubelet/kubeletconfig/defaults.go) sets the registration dir to plugins_registry, and the plugins dir now holds per-driver data only. The local probing wrote the registration socket to /var/lib/kubelet/plugins, so the kubelet never saw it. There was no CSINode entry and no kubelet log line
+- Second trap: the new node-driver-registrar (v2.9.0 and later, including v2.17.0 and v2.18.0) defaults --plugin-registration-path to /registration inside the container and dropped --csi-driver-name (the driver name comes from GetPluginInfo). A pod spec that assumes the old default (host /var/lib/kubelet/plugins) registers nowhere, with no error
+- Fix, verified on the node: mount hostPath /var/lib/kubelet/plugins_registry (DirectoryOrCreate) into the registrar container at /registration, and run registrar v2.18.0 with only --csi-address and --kubelet-registration-path. The kubelet log then shows "Register new plugin with name: e2e-block", and the CSINode lists the driver
+- A/B reference check: the stock hostpath.csi.k8s.io driver registers on the same node with the same plugins_registry path, from the stock kubernetes-1.35 manifest of csi-driver-host-path v1.19.0. The stock image is registry.k8s.io/sig-storage/hostpathplugin (not csi-driver-host-path), which is why the PI-048 pass found no tag
+- The CSIDriver object must set attachRequired: false: the driver has no controller, and the default (true) would leave the volume unattached
+- Full publish path verified on the node: a loop file made with truncate -s 2G (the node coreutils truncate rejects the Gi suffix, so the 2G form works) and losetup -f --show, a static PV with volumeMode Block and volumeAttributes.device=/dev/loopN, a 1Gi Block PVC that binds to it, and a privileged pod with a volumeDevices entry that reads /dev/persist (brw-r-----, the loop major:minor)
+
+<!-- tickets:plan -->
+
+Disk-resize e2e: option (a). The e2e asserts the grow stamp, and lets
+the pen fail on the stall timeout. The driver gets no controller
+expand.
+
+The e2e asks for a 2Gi grow (CLI resize --size 2Gi) after the resume,
+asserts the operator's grow stamp on the persist PVC
+(pipen.dev/disk-expand-at), then waits for the pen to fail on the
+operator's 5 min stall timeout. The pen stays Ready while the grow is
+in flight, so the step tests the honest-status path: a stuck grow
+reports Failed with "disk expansion stalled". It does not hang.
+
+Why not option (b), the controller expand:
+
+- The e2e pen runs the pause image. It never mounts or resizes the
+  filesystem, so a completed expansion cannot be verified in this job.
+  The in-pen grow (the filesystem resize on boot) is already proven by
+  the boot probe, which gives the pen image a real loop device
+- (b) adds a controller RPC to the driver, a resizer deployment in the
+  job, and one more external image, to prove only that the PVC
+  capacity field moves
+- (a) is e2e script only: no driver code, no new images. It tests the
+  operator's grow path end to end (the storage class check, the PVC
+  patch, the stamp, the stall timeout) against a real API server and a
+  real storage class
+
+The stall step costs about 6 min of the 30 min job. It runs after the
+resume, because a stalled grow fails the pen on every reconcile, and
+the pause and resume steps need a healthy pen.
+
+The PI-055 not-bound e2e step is retired with this change: the cluster
+is Block-capable now, so the stuck wording is covered by the operator
+unit tests in reconcile_test.go.
