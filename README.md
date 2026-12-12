@@ -302,9 +302,10 @@ UTC, and on manual dispatch (Actions tab). It pushes to the GHCR package
 `YYYYMMDD` date prefix. The `<pi-version>` part comes from the pi-dev the
 image actually carries. The `<commit-sha>` part is the first 7 characters
 of the SHA of the commit the image was built from. A new tag appears only
-when the image content changed. Date tags accumulate, because GHCR does not support
-manifest deletion. Old tags keep working in their old shape. Only publishes
-after this change carry the commit SHA.
+when the image content changed. The workflow keeps the 14 newest date tags
+and deletes the rest through the GitHub packages API. Deletes run only on a
+push that changes the image. Old tags keep working in their old shape.
+Only publishes after this change carry the commit SHA.
 
 One-time setup: open the package page for `caktus/pipen` and set its
 visibility to **public**. GitHub creates packages pushed this way as private
@@ -324,9 +325,11 @@ The operator image is published to the GHCR package
 at 04:00 UTC, and on manual dispatch (Actions tab). Tags are
 `YYYYMMDD-<commit-sha>` plus `latest`. The `<commit-sha>` part is the
 first 7 characters of the SHA of the commit the image was built from.
-A new tag appears only when the image content changed. Date tags accumulate, because GHCR does not support
-manifest deletion. Old tags keep working in their old shape. Only publishes
-after this change carry the commit SHA.
+A new tag appears only when the image content changed. The workflow keeps
+the 14 newest date tags and deletes the rest through the GitHub packages
+API. Deletes run only on a push that changes the image. Old tags keep
+working in their old shape. Only publishes after this change carry the
+commit SHA.
 The chart defaults to `ghcr.io/caktus/pipen-operator:latest`, so the
 install needs no `--set image`. The operator pod always pulls `latest`
 tags and uses `IfNotPresent` for pinned tags.
