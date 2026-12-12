@@ -2,14 +2,14 @@
 id: PI-045
 github_issue: 45
 github_url: https://github.com/caktus/pipen/issues/45
-last_synced: "2026-12-11T21:48:03.494024+00:00"
+last_synced: "2026-12-12T14:27:07.197828+00:00"
 synced_hash: 68f04b3a31c28fb16aaedee209c5c8e0e97cd45cb842f764c3e51091cbf4c32c
 title: Add --wipe to pipen down
 type: Feature
 assignee: "@me"
 labels:
-  - phase/draft
   - priority/p2
+  - phase/done
 context:
   relates_to: []
 ---

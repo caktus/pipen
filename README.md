@@ -149,8 +149,9 @@ An admin bootstraps you once (see Admins) and gives you the
   you install inside a pen vanish on every pod recreation, and an image
   pin bump updates the OS and the baked tools. Re-running `up` restores
   your home, your docker state, and your pulled images
-- An admin wipes the disk data for a pen (see Admins). `pipen down` never
-  touches the PVC. The role for your token holds no pvc delete. That role is
+- `pipen down` never touches the PVC. `pipen down <name> --wipe` deletes
+  the PVC and its disk data. An admin wipes any pen (see Admins). The role
+  for your token holds pvc delete in your own namespace only. That role is
   enforced when the cluster runs `--authorization-mode=RBAC`
 - A broken persist disk (partially formatted after a crash, or a storage
   class that cannot provision Block volumes) stops the pen's setup while
@@ -416,14 +417,16 @@ This creates, in namespace `<namespacePrefix><dev>` (default `env-<dev>`; the la
 
 - ServiceAccount `deploy` and a namespace-scoped Role/RoleBinding. The role
   covers the pens CRD (`pens`, `pens/status`), `get` on `pods`, `get`
-  on `pods/log`, and `create, get, update, delete` on `secrets` (the
-  developer's own pen credential Secrets). In particular it holds
+  on `pods/log`, `create, get, update, delete` on `secrets` (the
+  developer's own pen credential Secrets), and `delete` on
+  `persistentvolumeclaims` (for `pipen down --wipe`, own namespace only).
+  In particular it holds
   **no** pod, Service
   or pvc create. The operator's own ServiceAccount brings the pen up, via
   the separate `pipen-operator` Role the same chart creates (sandboxes,
   networkpolicies, services, pvc create, patch, update, pod reads,
   configmap/secret read, and still **no pvc delete**). The agent-sandbox controller creates the
-  pod. The admin-only data wipe stays with the admin. Nothing is cluster-wide, and
+  pod. Nothing is cluster-wide, and
   nothing reaches other namespaces
 - The explicit ServiceAccount token Secret `deploy-token`
 - The Secret `pipen-dev-<namespace>` (the ssh keys. Under the default prefix that is `pipen-dev-env-<dev>`)
@@ -563,6 +566,15 @@ to tell which toolchain made a pen.
 
 ### Wipe the disk data for one pen
 
+A developer wipes the disk data of their own pen:
+
+```sh
+pipen down <pen> --wipe
+```
+
+The command deletes the pen and the persist PVC. It also works when the
+pen is already deleted. An admin wipes any pen:
+
 ```sh
 kubectl -n env-<dev> delete pvc <pen>-persist  # frees the pen's disk
 ```
@@ -581,13 +593,15 @@ the actual capacity depends on your StorageClass.
   hop. The API server certificate carries no tailnet SAN. Token
   authentication over the private tailnet is the documented posture
 - The bootstrap role grants the complete set: the pens CRD, `get` on
-  `pods`, `get` on `pods/log`, and `create, get, update, delete` on
+  `pods`, `get` on `pods/log`, `delete` on `persistentvolumeclaims`
+  (for `pipen down --wipe`), and `create, get, update, delete` on
   `secrets` (for the kubectl steps above, on the developer's own pen
   credential Secrets). That scoping
   works when the cluster runs `--authorization-mode=RBAC`. On an AlwaysAllow
   cluster, the cluster itself is the boundary. In particular, the role for
-  the token holds no pvc delete and no pod create. The data wipe and the pod
-  creation stay with the admin and the operator
+  the token holds no pvc create and no pod create. The pvc delete
+  (`pipen down --wipe`) reaches the developer's own namespace only. The pod
+  creation stays with the operator
 - `up` prints the hostname from Pen status. The operator reads the
   tailnet-assigned hostname (or IP) from the Service and copies it into
   `status.hostname`. The Tailscale operator can add a suffix (for example

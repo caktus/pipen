@@ -1,9 +1,10 @@
 # ns-scoped Role for the per-developer pipen CLI: everything `pipen
 # up/ssh/down/ls/logs` needs, plus `patch` on pens for the developer's
-# kubectl workflow, plus the secrets rule. The CLI manages only the Pen CR;
-# the operator (separate SA, see operator-role.yaml) creates the
-# pod/Service/PVC.
-# Notably NO pvc delete (the admin-only data wipe), NO pod/service
+# kubectl workflow, plus the secrets rule, plus `delete` on
+# persistentvolumeclaims for `pipen down --wipe` (own namespace only).
+# The CLI manages only the Pen CR; the operator (separate SA, see
+# operator-role.yaml) creates the pod/Service/PVC.
+# Notably NO pvc create, NO pod/service
 # create (that is how a dev token could once spawn any privileged pod),
 # no cluster-wide, no cross-ns.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -30,3 +31,9 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, get, update, delete]
+  # `pipen down --wipe` deletes the pen's persist PVC (the disk data).
+  # The Role is namespace-scoped, so the dev token deletes PVCs in its
+  # own namespace only
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [delete]
