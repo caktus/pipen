@@ -1,0 +1,67 @@
+[
+  {
+    "id": 1001,
+    "name": "20261117-pi1.6.0-000000001001",
+    "created_at": "2026-11-01T04:00:00Z",
+    "updated_at": "2026-11-01T04:00:00Z",
+    "version": "1001",
+    "metadata": {
+      "type": "container",
+      "container": {
+        "name": "pipen",
+        "tags": [
+          "20261117-pi1.6.0-000000001001"
+        ]
+      }
+    }
+  },
+  {
+    "id": 1002,
+    "name": "20261118-pi1.6.0-000000001002",
+    "created_at": "2026-11-01T04:00:00Z",
+    "updated_at": "2026-11-01T04:00:00Z",
+    "version": "1002",
+    "metadata": {
+      "type": "container",
+      "container": {
+        "name": "pipen",
+        "tags": [
+          "20261118-pi1.6.0-000000001002"
+        ]
+      }
+    }
+  },
+  {
+    "id": 1003,
+    "name": "latest",
+    "created_at": "2026-11-01T04:00:00Z",
+    "updated_at": "2026-11-01T04:00:00Z",
+    "version": "1003",
+    "metadata": {
+      "type": "container",
+      "container": {
+        "name": "pipen",
+        "tags": [
+          "latest"
+        ]
+      }
+    }
+  },
+  {
+    "id": 1004,
+    "name": "20261119-pi1.6.0-000000001004",
+    "created_at": "2026-11-01T04:00:00Z",
+    "updated_at": "2026-11-01T04:00:00Z",
+    "version": "1004",
+    "metadata": {
+      "type": "container",
+      "container": {
+        "name": "pipen",
+        "tags": [
+          "20261119-pi1.6.0-000000001004",
+          "sha256:cafebabe12345678"
+        ]
+      }
+    }
+  }
+]
