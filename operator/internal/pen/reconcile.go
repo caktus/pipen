@@ -57,6 +57,12 @@ const (
 	// diskExpandStallTimeout is how long a disk expansion may run before
 	// the pen fails. A fixed constant, not user-configurable.
 	diskExpandStallTimeout = 5 * time.Minute
+	// pvcProvisioningGrace is how long a fresh persist PVC may stay
+	// unbound before the pen reports it as stuck. A healthy storage
+	// class binds a new Block claim in seconds to a minute; a
+	// Block-incapable class never does. The e2e wait for the stuck
+	// wording in .github/workflows/verify.yml must outlast this window.
+	pvcProvisioningGrace = 60 * time.Second
 )
 
 // Reconciler reconciles Pens using the operator's config.
@@ -172,11 +178,14 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 
 	// A not-bound persist PVC names itself in the status: a
 	// Block-incapable storage class leaves the claim Pending forever and
-	// the pod stuck behind a generic sandbox message. After the shutdown
-	// mirror, so a stuck pen still shows its TTL. Paused pens are exempt:
-	// their state is the Suspended condition, not the PVC.
+	// the pod stuck behind a generic sandbox message. Within the
+	// provisioning grace of the PVC's creation the message says the
+	// volume is still provisioning; past the grace it points at the
+	// claim's events. After the shutdown mirror, so a stuck pen still
+	// shows its TTL. Paused pens are exempt: their state is the
+	// Suspended condition, not the PVC.
 	if !pen.Spec.Paused && persistPVC != nil && persistPVC.Status.Phase != corev1.ClaimBound {
-		msg := fmt.Sprintf("persist PVC %s is not bound (its storage class may not provision block volumes); check its events", persistPVC.Name)
+		msg := unboundPersistPVCMessage(persistPVC, r.Now())
 		return r.status(ctx, pen, v1alpha1.PhaseCreating, false, "", "", msg)
 	}
 
@@ -402,6 +411,19 @@ func pvcCurrentSize(pvc *corev1.PersistentVolumeClaim) resource.Quantity {
 		return q
 	}
 	return pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+}
+
+// unboundPersistPVCMessage reports a persist PVC that is not bound.
+// Within pvcProvisioningGrace of the PVC's creation the storage class is
+// still creating the block volume, and the message says so. Past the
+// grace the claim is stuck (a Block-incapable storage class leaves it
+// Pending forever), and the message keeps the stuck wording: it names
+// the claim and points at its events.
+func unboundPersistPVCMessage(pvc *corev1.PersistentVolumeClaim, now time.Time) string {
+	if now.Sub(pvc.CreationTimestamp.Time) < pvcProvisioningGrace {
+		return fmt.Sprintf("persist PVC %s is provisioning (its storage class is creating the block volume)", pvc.Name)
+	}
+	return fmt.Sprintf("persist PVC %s is not bound (its storage class may not provision block volumes); check its events", pvc.Name)
 }
 
 // storageClassHint names the likely cause of a stalled disk grow: the
