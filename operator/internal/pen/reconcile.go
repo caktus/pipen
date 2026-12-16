@@ -15,6 +15,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -46,6 +47,9 @@ const (
 	// credentialsAnnotation is the pen annotation that names the
 	// credentials Secret in the pen's namespace.
 	credentialsAnnotation = "pens.pipen.dev/credentials"
+	// serviceAccountLabel is the namespace label that opts a namespace
+	// into per-pen ServiceAccounts. Only the exact value "true" opts in.
+	serviceAccountLabel = "pipen.dev/serviceaccount"
 
 	requeueCreating = 10 * time.Second
 	requeuePending  = 30 * time.Second
@@ -111,7 +115,7 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 	// pod spec.
 	pen.Status.Image = image
 
-	devUser, reason := r.namespaceProvisioned(ctx, pen.Namespace)
+	devUser, saOptedIn, reason := r.namespaceProvisioned(ctx, pen.Namespace)
 	if reason != "" {
 		return r.fail(ctx, pen, reason)
 	}
@@ -156,7 +160,14 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 		corev1.ResourceMemory:           memQty,
 		corev1.ResourceEphemeralStorage: ephemQty,
 	}
-	if err := r.ensureSandbox(ctx, pen, image, devUser, res, cfg); err != nil {
+	saName := ""
+	if saOptedIn {
+		saName = pen.Name
+	}
+	if err := r.ensureIdentity(ctx, pen, saName); err != nil {
+		return r.fail(ctx, pen, err.Error())
+	}
+	if err := r.ensureSandbox(ctx, pen, image, devUser, res, cfg, saName); err != nil {
 		return r.fail(ctx, pen, err.Error())
 	}
 	if err := r.ensureNetworkPolicy(ctx, pen, cfg); err != nil {
@@ -245,21 +256,23 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 }
 
 // namespaceProvisioned returns the owner label value (the dev name the
-// guest unix user is named after) and a failure reason when the namespace
-// is not provisioned (missing, no owner label, or an empty owner label).
-func (r *Reconciler) namespaceProvisioned(ctx context.Context, ns string) (string, string) {
+// guest unix user is named after), whether the namespace is opted in for
+// per-pen ServiceAccounts (the serviceAccountLabel is exactly "true"), and
+// a failure reason when the namespace is not provisioned (missing, no owner
+// label, or an empty owner label).
+func (r *Reconciler) namespaceProvisioned(ctx context.Context, ns string) (string, bool, string) {
 	n := &corev1.Namespace{}
 	if err := r.Reader.Get(ctx, types.NamespacedName{Name: ns}, n); err != nil {
-		return "", "namespace not provisioned"
+		return "", false, "namespace not provisioned"
 	}
 	owner, ok := n.Labels[ownerLabelKey]
 	if !ok {
-		return "", "namespace not provisioned"
+		return "", false, "namespace not provisioned"
 	}
 	if owner == "" {
-		return "", fmt.Sprintf("namespace %s has an empty pipen.dev/owner label", ns)
+		return "", false, fmt.Sprintf("namespace %s has an empty pipen.dev/owner label", ns)
 	}
-	return owner, ""
+	return owner, n.Labels[serviceAccountLabel] == "true", ""
 }
 
 func (r *Reconciler) objectExists(ctx context.Context, key types.NamespacedName, obj client.Object) bool {
@@ -477,7 +490,65 @@ func (r *Reconciler) ensureService(ctx context.Context, pen *v1alpha1.Pen, cfg c
 	return nil
 }
 
-func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image, devUser string, res corev1.ResourceList, cfg config.Config) error {
+// ensureIdentity creates the per-pen identity objects when the namespace
+// is opted in (saName non-empty): the ServiceAccount named after the pen,
+// a mint-only Role (create on serviceaccounts/token, pinned to the pen),
+// and the RoleBinding that binds them. The Pen owns all three via owner
+// references, so deleting the pen removes them. saName is the pen name
+// when opted in, empty otherwise.
+func (r *Reconciler) ensureIdentity(ctx context.Context, pen *v1alpha1.Pen, saName string) error {
+	if saName == "" {
+		return nil
+	}
+	key := types.NamespacedName{Name: saName, Namespace: pen.Namespace}
+
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: saName, Namespace: pen.Namespace}}
+	if err := r.createIfAbsent(ctx, pen, key, &corev1.ServiceAccount{}, sa); err != nil {
+		return err
+	}
+
+	role := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: saName, Namespace: pen.Namespace},
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups:     []string{""},
+			Resources:     []string{"serviceaccounts/token"},
+			Verbs:         []string{"create"},
+			ResourceNames: []string{saName},
+		}},
+	}
+	if err := r.createIfAbsent(ctx, pen, key, &rbacv1.Role{}, role); err != nil {
+		return err
+	}
+
+	rb := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: saName, Namespace: pen.Namespace},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "Role",
+			Name:     saName,
+		},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: pen.Namespace}},
+	}
+	return r.createIfAbsent(ctx, pen, key, &rbacv1.RoleBinding{}, rb)
+}
+
+// createIfAbsent creates obj when the object at key of the probe's type
+// does not exist. The Pen is set as controller on obj before the create.
+func (r *Reconciler) createIfAbsent(ctx context.Context, pen *v1alpha1.Pen, key types.NamespacedName, probe, obj client.Object) error {
+	err := r.Reader.Get(ctx, key, probe)
+	if err == nil || !apierrors.IsNotFound(err) {
+		return err
+	}
+	if err := controllerutil.SetControllerReference(pen, obj, r.Scheme); err != nil {
+		return err
+	}
+	if err := r.Client.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
+}
+
+func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image, devUser string, res corev1.ResourceList, cfg config.Config, saName string) error {
 	key := types.NamespacedName{Name: podName(pen.Name), Namespace: pen.Namespace}
 	sandbox := &v1beta1.Sandbox{}
 	if err := r.Reader.Get(ctx, key, sandbox); err == nil {
@@ -583,6 +654,9 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 	}
 	privileged := true
 	automountToken := false
+	if saName != "" {
+		automountToken = true
+	}
 	devConfigOptional := true
 	secKey := "pipen-dev-" + pen.Namespace
 	cmKey := "pipen-dev-" + pen.Namespace
@@ -591,6 +665,7 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 		RuntimeClassName:             runtimeClassPtr(cfg.RuntimeClass),
 		RestartPolicy:                corev1.RestartPolicyAlways,
 		NodeSelector:                 nodeSelector,
+		ServiceAccountName:           saName,
 		AutomountServiceAccountToken: &automountToken,
 		Containers: []corev1.Container{{
 			Name:            "env",

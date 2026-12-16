@@ -3,12 +3,14 @@ package pen
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -359,6 +361,66 @@ func TestReconcileCreatesObjects(t *testing.T) {
 // of them still boots), so the dev-config volume mounts as optional. The
 // pen pod runs no cluster-credentialed client, so it mounts no
 // ServiceAccount token.
+func optedInNS(t *testing.T, name string) *corev1.Namespace {
+	t.Helper()
+	ns := ownedNS(t, name)
+	ns.Labels["pipen.dev/serviceaccount"] = "true"
+	return ns
+}
+
+func TestOptInCreatesPerPenServiceAccount(t *testing.T) {
+	c := newClient(t, append([]client.Object{optedInNS(t, devNS), newPen()}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	sa := &corev1.ServiceAccount{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, sa); err != nil {
+		t.Fatalf("expected ServiceAccount %s, got: %v", penName, err)
+	}
+	role := &rbacv1.Role{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, role); err != nil {
+		t.Fatalf("expected Role %s, got: %v", penName, err)
+	}
+	rb := &rbacv1.RoleBinding{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, rb); err != nil {
+		t.Fatalf("expected RoleBinding %s, got: %v", penName, err)
+	}
+
+	wantRules := []rbacv1.PolicyRule{{
+		APIGroups:     []string{""},
+		Resources:     []string{"serviceaccounts/token"},
+		Verbs:         []string{"create"},
+		ResourceNames: []string{penName},
+	}}
+	if !reflect.DeepEqual(role.Rules, wantRules) {
+		t.Errorf("role rules = %v, want %v", role.Rules, wantRules)
+	}
+	if rb.RoleRef.Kind != "Role" || rb.RoleRef.Name != penName || rb.RoleRef.APIGroup != "rbac.authorization.k8s.io" {
+		t.Errorf("roleRef = %+v, want Role/%s", rb.RoleRef, penName)
+	}
+	wantSubjects := []rbacv1.Subject{{Kind: "ServiceAccount", Name: penName, Namespace: devNS}}
+	if !reflect.DeepEqual(rb.Subjects, wantSubjects) {
+		t.Errorf("subjects = %v, want %v", rb.Subjects, wantSubjects)
+	}
+	for _, obj := range []client.Object{sa, role, rb} {
+		ref := metav1.GetControllerOf(obj)
+		if ref == nil || ref.Kind != "Pen" || ref.Name != penName {
+			t.Errorf("%s controller ref = %+v, want Pen %s", obj.GetName(), ref, penName)
+		}
+	}
+
+	sandbox := &v1beta1.Sandbox{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: podName(penName), Namespace: devNS}, sandbox); err != nil {
+		t.Fatalf("get sandbox: %v", err)
+	}
+	ps := sandbox.Spec.PodTemplate.Spec
+	if ps.ServiceAccountName != penName {
+		t.Errorf("serviceAccountName = %q, want %q", ps.ServiceAccountName, penName)
+	}
+	if ps.AutomountServiceAccountToken == nil || !*ps.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want true", ps.AutomountServiceAccountToken)
+	}
+}
+
 func TestDevConfigVolumeOptionalAndNoSAToken(t *testing.T) {
 	objs := append([]client.Object{ownedNS(t, devNS), newPen()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
