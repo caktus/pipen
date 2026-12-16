@@ -2,13 +2,13 @@
 id: PI-065
 github_issue: 65
 github_url: https://github.com/caktus/pipen/issues/65
-last_synced: "2026-12-16T01:32:34.762354+00:00"
-synced_hash: 2f786e567380151ec37c4bfb2245ac9d9ab3413e2889433a6eb6d4d9a0785ea1
+last_synced: "2026-12-16T02:24:17.228116+00:00"
+synced_hash: 70a6400630cdcf694296c45c2d51ec258b39175c5329e98f2dc3b81ea109e18e
 title: Give each pen its own ServiceAccount
 type: Feature
 assignee: "@me"
 labels:
-  - phase/draft
+  - phase/in-progress
 context:
   relates_to: []
 ---
@@ -19,14 +19,28 @@ Pens run with `automountServiceAccountToken: false` and no ServiceAccount. The o
 
 ### To Do
 
-- Pick the opt-in shape for per-pen SAs (a namespace label, an operator setting, or a spec field), and on opt-in create the SA at reconcile with a deterministic name (the pen name) and run the pod as that SA with the projected token auto-mounted
-- Decide what the operator creates beside the SA (a mint-only Role + RoleBinding that lets the SA mint its own token, GC'd with the pen) and document the naming so external systems can predict it
+- On opt-in, create the identity objects at reconcile, in this order: ServiceAccount named after the pen, mint-only Role (create on `serviceaccounts/token`, `resourceNames` pinned to the pen name), RoleBinding. The Pen owns them via owner references, so pen deletion removes them. The SA must exist before the sandbox is created or updated, or the pod's token volume mount fails
+- Opt-in is the namespace label `pipen.dev/serviceaccount: "true"`, matched on the exact value, set by the `dev-namespace` chart from a values flag (default off). The chart ships the label and the operator's RBAC together
+- Run the pen pod as the SA: set `serviceAccountName` to the pen name and `automountServiceAccountToken: true`; the kubelet mounts and rotates the projected token
+- Refuse a pen that carries the `pens.pipen.dev/credentials` annotation in an opted-in namespace: fail the pen with a clear error
+- Opt-out convergence: when the label is removed, delete the SA, Role, and RoleBinding, and revert the pod template to no SA and `automountServiceAccountToken: false`
+- Extend the per-namespace Role in the `dev-namespace` chart: create/delete on `serviceaccounts`, `roles`, and `rolebindings`, plus `create` on `serviceaccounts/token`. The operator must hold the mint right to create the mint-only Role
+- Unit tests for every AC, plus one kind e2e scenario: label a namespace, `pipen up`, the SA exists under the pen name, the pod runs as it, a live TokenRequest from the pen succeeds, and a negative `can-i` shows the mint-only boundary
+
+### Constraints and non-goals
+
+- Setting the label is an admin right: it needs `update` on Namespaces, and developer roles must not include namespace edit
+- The SA name is the pen name in the pen's namespace, so external systems can predict it
+- Non-goal: migrating existing pens; they keep the credentials Secret path
+- Non-goal: retiring the static credentials Secret; that is hosted-llm side (caktus/hosted-llm#126)
 
 ## AC
 
-- [ ] A new pen in an opted-in namespace gets an SA named after the pen, its pod runs as that SA with the projected token file present, and the SA can mint its own token and nothing else
-- [ ] Deleting the pen removes its SA, Role, and RoleBinding from the namespace
+- [ ] A new pen in an opted-in namespace gets an SA named after the pen, its pod runs as that SA with the projected token file present, and the SA can mint its own token and nothing else (kind e2e)
+- [ ] Deleting the pen removes its SA, Role, and RoleBinding from the namespace (owner-reference GC)
 - [ ] A pen in a namespace that did not opt in runs exactly as today: no ServiceAccount, no token volume
+- [ ] A pen with the credentials annotation in an opted-in namespace fails with a clear error
+- [ ] Removing the namespace label converges: the SA, Role, and RoleBinding are deleted and the pod reverts to no token volume
 
 ## Related tickets
 
@@ -59,3 +73,22 @@ Stays out of pipen (hosted-llm side, after this lands):
 - The per-pen vs dev-inherited grant question: per-pen entries (`env-tobias/tobias-lby`) in the grant file vs a namespace-level default role with per-pen overrides. The broker's CEL policies match exact subjects, so "inherit the dev role" needs either one policy per pen (admin appends per `pipen up`) or a namespace-wildcard subject pattern in the broker (broker-side change).
 - The pen-local glue (symlinks + git config) stays, but the helper reads the projected token path instead of a static kubeconfig token.
 - Verification plan (hosted-llm side, from the request): fresh `pipen up` -> `git ls-remote` on a granted repo works with no glue and no static token; two pens of one dev show different SAs in the broker audit; per-pen grants isolate two pens; `pipen down` leaves no SA/Role/RoleBinding; minted tokens are <= 10 min in the audit log.
+
+<!-- tickets:approaches -->
+
+Decided 2026-12-17 with the owner, after scouting the k8s docs and consulting the oracle.
+
+Options considered for the opt-in shape:
+
+- Per-pen `spec` field: lets the pen creator (any developer) switch on identity minting. The operator will mint RBAC objects, so this is a privilege decision, and a self-service flag hands it to the wrong person. Also loses "fresh `pipen up` just works".
+- Cluster-wide operator setting: one cluster hosts both opted-in and plain namespaces. Wrong blast radius.
+- Namespace label: set by whoever provisions the namespace, so the admin decides where pens may get identities. Matches the existing per-namespace trust signal (`pipen.dev/owner`) and the documented ecosystem pattern (Kueue opt-in namespace management, ECK dynamic namespace handling, Kollect ADR-0205, WebLogic LabelSelector strategy).
+
+Decision: namespace label `pipen.dev/serviceaccount: "true"`, exact-value match, set by the `dev-namespace` chart from a values flag (default off) so the label and the operator's RBAC grant ship together. The `pipen.dev/` prefix matches the existing namespace label group; `pens.pipen.dev/` stays reserved for pen annotations.
+
+Decisions on the open items:
+
+- Coexistence with the credentials annotation: refuse. The operator fails a pen that carries the annotation in an opted-in namespace, so an opted-in namespace never carries a static token.
+- Opt-out: converge away. The next reconcile deletes the SA, Role, and RoleBinding and reverts the pod template; the pod rolls.
+- Verification: unit tests for every AC plus one kind e2e scenario (live TokenRequest, negative `can-i`).
+- RBAC: the operator's Role must also gain `create` on `serviceaccounts/token`; Kubernetes blocks a subject from granting a mint right it does not hold.
