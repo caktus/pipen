@@ -1,9 +1,9 @@
 ---
-id: PI-057
-github_issue: null
-github_url: null
-last_synced: null
-synced_hash: null
+id: PI-065
+github_issue: 65
+github_url: https://github.com/caktus/pipen/issues/65
+last_synced: "2026-12-16T01:32:34.762354+00:00"
+synced_hash: 2f786e567380151ec37c4bfb2245ac9d9ab3413e2889433a6eb6d4d9a0785ea1
 title: Give each pen its own ServiceAccount
 type: Feature
 assignee: "@me"
