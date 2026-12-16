@@ -421,6 +421,31 @@ func TestOptInCreatesPerPenServiceAccount(t *testing.T) {
 	}
 }
 
+func TestOptInRefusesCredentialsAnnotation(t *testing.T) {
+	pen := newPen()
+	pen.Annotations = map[string]string{credentialsAnnotation: "gh-broker-" + devNS}
+	c := newClient(t, append([]client.Object{optedInNS(t, devNS), pen}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	p := getPen(t, c)
+	if p.Status.Phase != v1alpha1.PhaseFailed {
+		t.Fatalf("phase = %q, want Failed", p.Status.Phase)
+	}
+	if !strings.Contains(p.Status.Message, credentialsAnnotation) {
+		t.Errorf("message = %q, want it to name the %s annotation", p.Status.Message, credentialsAnnotation)
+	}
+	if !strings.Contains(p.Status.Message, "ServiceAccount") {
+		t.Errorf("message = %q, want it to name the opt-in", p.Status.Message)
+	}
+	// The refusal happens before any identity object is created.
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe)
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("%s: got %v, want not found", probe.GetName(), err)
+		}
+	}
+}
+
 func TestDevConfigVolumeOptionalAndNoSAToken(t *testing.T) {
 	objs := append([]client.Object{ownedNS(t, devNS), newPen()}, devObjects(devNS)...)
 	c := newClient(t, objs...)

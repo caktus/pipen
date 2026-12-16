@@ -119,6 +119,15 @@ func (r *Reconciler) reconcilePen(ctx context.Context, pen *v1alpha1.Pen) (ctrl.
 	if reason != "" {
 		return r.fail(ctx, pen, reason)
 	}
+	// The credentials annotation carries a static long-lived token on the
+	// home PVC. In an opted-in namespace the projected token replaces it,
+	// so the combination is refused instead of leaving the static token
+	// on disk.
+	if saOptedIn && pen.Annotations[credentialsAnnotation] != "" {
+		return r.fail(ctx, pen, fmt.Sprintf(
+			"namespace %s is opted in for per-pen ServiceAccounts; remove the %s annotation from the pen",
+			pen.Namespace, credentialsAnnotation))
+	}
 	devNS := pen.Namespace
 	if !r.objectExists(ctx, types.NamespacedName{Name: "pipen-dev-" + devNS, Namespace: devNS}, &corev1.ConfigMap{}) {
 		return r.pending(ctx, pen, fmt.Sprintf("waiting for ConfigMap pipen-dev-%s (admin bootstrap)", devNS))
