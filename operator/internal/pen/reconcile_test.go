@@ -446,6 +446,45 @@ func TestOptInRefusesCredentialsAnnotation(t *testing.T) {
 	}
 }
 
+func TestOptOutConvergesIdentityAway(t *testing.T) {
+	auto := true
+	sandbox := sandboxWithTTL("8h", nil)
+	sandbox.Spec.PodTemplate.Spec.ServiceAccountName = penName
+	sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
+	sandbox.Spec.PodTemplate.Spec.Volumes = append(sandbox.Spec.PodTemplate.Spec.Volumes, corev1.Volume{
+		Name: "persist",
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: penName + "-persist"},
+		},
+	})
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: penName + "-persist", Namespace: devNS},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+	}
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	objs := append([]client.Object{ownedNS(t, devNS), newPen(), sandbox, pvc, sa, role, rb}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+
+	// The identity objects are deleted.
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe)
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("%T: got %v, want not found", probe, err)
+		}
+	}
+	// The pod template reverts to no SA and no token.
+	got := getSandbox(t, c)
+	if got.Spec.PodTemplate.Spec.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", got.Spec.PodTemplate.Spec.ServiceAccountName)
+	}
+	if got.Spec.PodTemplate.Spec.AutomountServiceAccountToken == nil || *got.Spec.PodTemplate.Spec.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want false", got.Spec.PodTemplate.Spec.AutomountServiceAccountToken)
+	}
+}
+
 func TestDevConfigVolumeOptionalAndNoSAToken(t *testing.T) {
 	objs := append([]client.Object{ownedNS(t, devNS), newPen()}, devObjects(devNS)...)
 	c := newClient(t, objs...)

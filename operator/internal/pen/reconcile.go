@@ -507,6 +507,18 @@ func (r *Reconciler) ensureService(ctx context.Context, pen *v1alpha1.Pen, cfg c
 // when opted in, empty otherwise.
 func (r *Reconciler) ensureIdentity(ctx context.Context, pen *v1alpha1.Pen, saName string) error {
 	if saName == "" {
+		// Opt-out convergence: delete the identity objects left over from
+		// an earlier opt-in, so the namespace holds no SA the admin no
+		// longer asked for.
+		for _, obj := range []client.Object{
+			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: pen.Name, Namespace: pen.Namespace}},
+			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: pen.Name, Namespace: pen.Namespace}},
+			&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: pen.Name, Namespace: pen.Namespace}},
+		} {
+			if err := r.Client.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
 		return nil
 	}
 	key := types.NamespacedName{Name: saName, Namespace: pen.Namespace}
@@ -640,6 +652,23 @@ func (r *Reconciler) ensureSandbox(ctx context.Context, pen *v1alpha1.Pen, image
 		// same cycle as a resize. A missing Secret means an empty
 		// projection, so the operator never reads the Secret.
 		if applyCredentials(&sandbox.Spec.PodTemplate.Spec, pen.Annotations[credentialsAnnotation]) {
+			needsUpdate = true
+			if !pen.Spec.Paused {
+				sandbox.Spec.OperatingMode = v1beta1.SandboxOperatingModeSuspended
+			}
+		}
+
+		// 7. Convergence of the per-pen identity: the namespace label was
+		// added or removed, so the stored podTemplate must follow. The
+		// non-paused pen goes Suspended through the same cycle as a resize.
+		storedSA := sandbox.Spec.PodTemplate.Spec.ServiceAccountName
+		storedAuto := sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken != nil &&
+			*sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken
+		desiredAuto := saName != ""
+		if storedSA != saName || storedAuto != desiredAuto {
+			auto := desiredAuto
+			sandbox.Spec.PodTemplate.Spec.ServiceAccountName = saName
+			sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
 			needsUpdate = true
 			if !pen.Spec.Paused {
 				sandbox.Spec.OperatingMode = v1beta1.SandboxOperatingModeSuspended
