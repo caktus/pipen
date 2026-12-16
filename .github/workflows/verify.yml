@@ -1317,10 +1317,22 @@ jobs:
             | jq -r '[.spec.volumes[].projected.sources[]?.serviceAccountToken.expirationSeconds] | first // empty')
           [ -n "$tok_exp" ] && [ "$tok_exp" -le 43200 ] \
             || { echo "token expirationSeconds = ${tok_exp:-absent}, want a short-lived (<= 12h) bound token" >&2; exit 1; }
-          # Live RBAC: the SA can mint its own token, nothing else
+          # Live RBAC. can-i cannot address a resource name, and the mint
+          # grant is pinned to the pen's SA name, so can-i says no even
+          # for the right grant. The positive case is a real TokenRequest:
+          # impersonating the pen SA, it mints for itself and for
+          # nothing else
           as="system:serviceaccount:env-ci-sa:ci-sa-smoke"
-          [ "$(kubectl auth can-i create serviceaccounts/token -n env-ci-sa --as=$as)" = "yes" ] \
-            || { echo "the pen SA cannot mint its own token" >&2; exit 1; }
+          minted=$(kubectl --as=$as -n env-ci-sa create token ci-sa-smoke \
+            --duration=600s 2>&1) \
+            || { echo "the pen SA cannot mint its own token: $minted" >&2; exit 1; }
+          [ -n "$minted" ] \
+            || { echo "the pen SA minted an empty token" >&2; exit 1; }
+          if kubectl --as=$as -n env-ci-sa create token default \
+            --duration=600s >/dev/null 2>&1; then
+            echo "the pen SA can mint a token for another SA" >&2
+            exit 1
+          fi
           [ "$(kubectl auth can-i create pods -n env-ci-sa --as=$as)" = "no" ] \
             || { echo "the pen SA can create pods" >&2; exit 1; }
           [ "$(kubectl auth can-i list secrets -n env-ci-sa --as=$as)" = "no" ] \
