@@ -1291,8 +1291,8 @@ jobs:
           [ "$resource" = "serviceaccounts/token" ] \
             || { echo "role resource = $resource, want serviceaccounts/token" >&2; exit 1; }
           verbs=$(kubectl -n env-ci-sa get role ci-sa-smoke -o jsonpath='{.rules[*].verbs}')
-          [ "$verbs" = "[create]" ] \
-            || { echo "role verbs = $verbs, want [create] on a single rule" >&2; exit 1; }
+          [ "$verbs" = '["create"]' ] \
+            || { echo "role verbs = $verbs, want a single rule with the single verb create" >&2; exit 1; }
           pin=$(kubectl -n env-ci-sa get role ci-sa-smoke \
             -o jsonpath='{.rules[0].resourceNames[0]}')
           [ "$pin" = "ci-sa-smoke" ] \
