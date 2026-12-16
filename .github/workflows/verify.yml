@@ -1241,6 +1241,79 @@ jobs:
           kubectl -n env-ci get service ci-smoke 2>/dev/null \
             && { echo "service ci-smoke still present" >&2; exit 1; }
           kubectl -n env-ci get pvc ci-smoke-persist
+      - name: The opted-in namespace gives the pen its own ServiceAccount
+        run: |
+          # The second dev namespace opts in for per-pen ServiceAccounts.
+          # The pen is created with the admin kubeconfig: this scenario
+          # proves the operator's behavior, not the dev grants. The RBAC
+          # proof is a live SubjectAccessReview: the pen's SA can mint its
+          # own token and nothing else. The pen runs the pause image, so
+          # the token volume is asserted from the pod spec, not from
+          # inside the pod
+          helm install ci-sa charts/dev-namespace \
+            --set dev=ci-sa \
+            --set perPenServiceAccount=true \
+            --set 'authorizedKeys[0]=ssh-ed25519 AAAACIKEY e2e'
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pipen-dev-env-ci-sa
+            namespace: env-ci-sa
+          data:
+            models.json: "[]"
+          EOF
+          label=$(kubectl get namespace env-ci-sa \
+            -o jsonpath='{.metadata.labels.pipen\.dev/serviceaccount}')
+          [ "$label" = "true" ] \
+            || { echo "namespace label = $label, want true" >&2; exit 1; }
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: pens.pipen.dev/v1alpha1
+          kind: Pen
+          metadata:
+            name: ci-sa-smoke
+            namespace: env-ci-sa
+          spec:
+            ttl: 1h
+          EOF
+          for i in $(seq 1 60); do
+            kubectl -n env-ci-sa get pod env-ci-sa-smoke >/dev/null 2>&1 \
+              && kubectl -n env-ci-sa get serviceaccount ci-sa-smoke >/dev/null 2>&1 \
+              && break
+            sleep 2
+          done
+          kubectl -n env-ci-sa get serviceaccount ci-sa-smoke
+          kubectl -n env-ci-sa get role ci-sa-smoke
+          kubectl -n env-ci-sa get rolebinding ci-sa-smoke
+          # The Role grants only the mint, pinned to the pen's own SA
+          rules=$(kubectl -n env-ci-sa get role ci-sa-smoke -o json)
+          echo "$rules" | grep -q '"serviceaccounts/token"' \
+            || { echo "role does not grant serviceaccounts/token" >&2; exit 1; }
+          echo "$rules" | grep -q '"ci-sa-smoke"' \
+            || { echo "role has no resourceNames pin to the pen" >&2; exit 1; }
+          echo "$rules" | grep -q '"verbs":\["create"\]' \
+            || { echo "role grants more than create" >&2; exit 1; }
+          # The pod runs as the pen's SA with the projected token volume
+          sa_name=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
+            -o jsonpath='{.spec.serviceAccountName}')
+          [ "$sa_name" = "ci-sa-smoke" ] \
+            || { echo "pod serviceAccountName = $sa_name, want ci-sa-smoke" >&2; exit 1; }
+          auto=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
+            -o jsonpath='{.spec.automountServiceAccountToken}')
+          [ "$auto" = "true" ] \
+            || { echo "automountServiceAccountToken = $auto, want true" >&2; exit 1; }
+          tok_vol=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
+            -o jsonpath='{.spec.volumes[?(@.serviceAccountToken)].name}')
+          [ -n "$tok_vol" ] \
+            || { echo "pod has no projected serviceaccounttoken volume" >&2; exit 1; }
+          # Live RBAC: the SA can mint its own token, nothing else
+          as="system:serviceaccount:env-ci-sa:ci-sa-smoke"
+          [ "$(kubectl auth can-i create serviceaccounts/token -n env-ci-sa --as=$as)" = "yes" ] \
+            || { echo "the pen SA cannot mint its own token" >&2; exit 1; }
+          [ "$(kubectl auth can-i create pods -n env-ci-sa --as=$as)" = "no" ] \
+            || { echo "the pen SA can create pods" >&2; exit 1; }
+          [ "$(kubectl auth can-i list secrets -n env-ci-sa --as=$as)" = "no" ] \
+            || { echo "the pen SA can list secrets" >&2; exit 1; }
       - name: Dump the cluster state on failure
         if: failure()
         run: |

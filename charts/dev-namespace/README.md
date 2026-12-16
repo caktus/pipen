@@ -20,16 +20,17 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 
 ## Values
 
-| Name                  | Type   | Description                                                                                                                                                                                                             |
-| --------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dev`                 | string | Developer identity. It is the namespace label `pipen.dev/owner` and the prefix the CLI force-adds to every pen name (`<dev>-<env>`). The namespace itself is named `<namespacePrefix><dev>`.                            |
-| `namespacePrefix`     | string | Prefix of the namespace name, default `env-` (namespace `env-tobias` for dev `tobias`). The composed name must be RFC 1123 and 63 characters or fewer.                                                                  |
-| `authorizedKeys`      | list   | ssh public keys, written to the `authorized_keys` Secret key of `pipen-dev-<namespace>`.                                                                                                                                |
-| `operator.namespace`  | string | Namespace of the cluster-wide operator that the chart grants per-namespace write access to (default `pipen`).                                                                                                           |
-| `tailscale.namespace` | string | Namespace where the tailscale-operator L3 ssh proxy runs. The ingress policy allows it to reach env pods on port 22 (default `tailscale`).                                                                              |
-| `egress.cidrAllows`   | list   | Fixed CIDR ranges a dev pod may reach, as strings. For example `100.64.0.0/10`, the tailscale CGNAT.                                                                                                                    |
-| `egress.podAllows`    | list   | In-cluster targets a dev pod may reach. Each entry is `namespace`, `podSelector` (a label map), and `port`. Omit `port` to allow all ports. For example the litellm proxy.                                              |
-| `ingress.podAllows`   | list   | In-cluster sources that may reach a dev pod. Each entry is `namespace`, `podSelector` (a label map), and `port`. Omit `port` to allow all ports. For example a tailscale per-Service proxy pod on a port other than 22. |
+| Name                   | Type   | Description                                                                                                                                                                                                                                                                                                     |
+| ---------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`                  | string | Developer identity. It is the namespace label `pipen.dev/owner` and the prefix the CLI force-adds to every pen name (`<dev>-<env>`). The namespace itself is named `<namespacePrefix><dev>`.                                                                                                                    |
+| `namespacePrefix`      | string | Prefix of the namespace name, default `env-` (namespace `env-tobias` for dev `tobias`). The composed name must be RFC 1123 and 63 characters or fewer.                                                                                                                                                          |
+| `perPenServiceAccount` | bool   | Opt the namespace in for per-pen ServiceAccounts (default `false`). Adds the `pipen.dev/serviceaccount` label and the operator's `serviceaccounts/token` mint right. The operator then creates a ServiceAccount named after each pen, with a mint-only Role and RoleBinding, and runs the pen's pod as that SA. |
+| `authorizedKeys`       | list   | ssh public keys, written to the `authorized_keys` Secret key of `pipen-dev-<namespace>`.                                                                                                                                                                                                                        |
+| `operator.namespace`   | string | Namespace of the cluster-wide operator that the chart grants per-namespace write access to (default `pipen`).                                                                                                                                                                                                   |
+| `tailscale.namespace`  | string | Namespace where the tailscale-operator L3 ssh proxy runs. The ingress policy allows it to reach env pods on port 22 (default `tailscale`).                                                                                                                                                                      |
+| `egress.cidrAllows`    | list   | Fixed CIDR ranges a dev pod may reach, as strings. For example `100.64.0.0/10`, the tailscale CGNAT.                                                                                                                                                                                                            |
+| `egress.podAllows`     | list   | In-cluster targets a dev pod may reach. Each entry is `namespace`, `podSelector` (a label map), and `port`. Omit `port` to allow all ports. For example the litellm proxy.                                                                                                                                      |
+| `ingress.podAllows`    | list   | In-cluster sources that may reach a dev pod. Each entry is `namespace`, `podSelector` (a label map), and `port`. Omit `port` to allow all ports. For example a tailscale per-Service proxy pod on a port other than 22.                                                                                         |
 
 ## Objects
 
@@ -45,7 +46,9 @@ Or from a repo checkout: `helm install <dev> charts/dev-namespace ...`.
 - `Role`/`RoleBinding` `pipen-operator` (in the same namespace): the
   per-namespace writes for the operator's ServiceAccount (Sandbox, Service,
   PVC, and NetworkPolicy management, pens/status update, pod reads,
-  configmap/secret get limited to the `pipen-dev-<namespace>` objects)
+  configmap/secret get limited to the `pipen-dev-<namespace>` objects,
+  ServiceAccount/Role/RoleBinding management for per-pen identities, and
+  `create` on `serviceaccounts/token` when `perPenServiceAccount` is true)
 - `Secret` `deploy-token` (`kubernetes.io/service-account-token`); the token
   controller fills `data.token` after a delay
 - `Secret` `pipen-dev-<namespace>`: the ssh public keys

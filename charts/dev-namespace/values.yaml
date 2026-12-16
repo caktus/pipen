@@ -4,6 +4,14 @@
 # The namespace itself is named <namespacePrefix><dev>.
 dev: ""
 
+# Opt in this namespace to per-pen ServiceAccounts. When true, the
+# namespace gets the pipen.dev/serviceaccount label and the operator
+# creates a ServiceAccount named after each pen (with a mint-only Role and
+# RoleBinding) and runs the pen's pod as that SA with an auto-rotating
+# projected token. When false (the default), pens run without a
+# ServiceAccount and without a token, exactly as before.
+perPenServiceAccount: false
+
 # Prefix for the developer namespace name: the Namespace and all its
 # objects are named <namespacePrefix><dev> (default env-tobias for dev
 # tobias). The composed name must be RFC 1123 (lowercase alphanumerics
