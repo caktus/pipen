@@ -1307,13 +1307,16 @@ jobs:
           [ "$auto" = "true" ] \
             || { echo "automountServiceAccountToken = $auto, want true" >&2; exit 1; }
           # The SA admission controller injects the projected token
-          # volume at pod create time. kubectl jsonpath cannot filter on
-          # the nested serviceAccountToken source, so the check reads the
-          # pod JSON with jq
+          # volume at pod create time. The token sits inside the
+          # projected sources, so the check reads the pod JSON with jq
           tok_vol=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke -o json \
-            | jq -r '[.spec.volumes[] | select(.serviceAccountToken != null) | .name] | first // empty')
+            | jq -r '[.spec.volumes[] | select(.projected.sources[]?.serviceAccountToken != null) | .name] | first // empty')
           [ -n "$tok_vol" ] \
             || { echo "pod has no projected serviceaccounttoken volume" >&2; exit 1; }
+          tok_exp=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke -o json \
+            | jq -r '[.spec.volumes[].projected.sources[]?.serviceAccountToken.expirationSeconds] | first // empty')
+          [ -n "$tok_exp" ] && [ "$tok_exp" -le 43200 ] \
+            || { echo "token expirationSeconds = ${tok_exp:-absent}, want a short-lived (<= 12h) bound token" >&2; exit 1; }
           # Live RBAC: the SA can mint its own token, nothing else
           as="system:serviceaccount:env-ci-sa:ci-sa-smoke"
           [ "$(kubectl auth can-i create serviceaccounts/token -n env-ci-sa --as=$as)" = "yes" ] \
