@@ -1306,8 +1306,12 @@ jobs:
             -o jsonpath='{.spec.automountServiceAccountToken}')
           [ "$auto" = "true" ] \
             || { echo "automountServiceAccountToken = $auto, want true" >&2; exit 1; }
-          tok_vol=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
-            -o jsonpath='{.spec.volumes[?(@.serviceAccountToken)].name}')
+          # The SA admission controller injects the projected token
+          # volume at pod create time. kubectl jsonpath cannot filter on
+          # the nested serviceAccountToken source, so the check reads the
+          # pod JSON with jq
+          tok_vol=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke -o json \
+            | jq -r '[.spec.volumes[] | select(.serviceAccountToken != null) | .name] | first // empty')
           [ -n "$tok_vol" ] \
             || { echo "pod has no projected serviceaccounttoken volume" >&2; exit 1; }
           # Live RBAC: the SA can mint its own token, nothing else
