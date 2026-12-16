@@ -485,6 +485,24 @@ func TestOptOutConvergesIdentityAway(t *testing.T) {
 	}
 }
 
+func TestServiceAccountLabelFalseIsOff(t *testing.T) {
+	ns := ownedNS(t, devNS)
+	ns.Labels["pipen.dev/serviceaccount"] = "false"
+	c := newClient(t, append([]client.Object{ns, newPen()}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
+		t.Errorf("serviceaccount: got %v, want not found", err)
+	}
+	ps := getSandbox(t, c).Spec.PodTemplate.Spec
+	if ps.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", ps.ServiceAccountName)
+	}
+	if ps.AutomountServiceAccountToken == nil || *ps.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want false", ps.AutomountServiceAccountToken)
+	}
+}
+
 func TestDevConfigVolumeOptionalAndNoSAToken(t *testing.T) {
 	objs := append([]client.Object{ownedNS(t, devNS), newPen()}, devObjects(devNS)...)
 	c := newClient(t, objs...)
