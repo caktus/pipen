@@ -1286,13 +1286,17 @@ jobs:
           kubectl -n env-ci-sa get role ci-sa-smoke
           kubectl -n env-ci-sa get rolebinding ci-sa-smoke
           # The Role grants only the mint, pinned to the pen's own SA
-          rules=$(kubectl -n env-ci-sa get role ci-sa-smoke -o json)
-          echo "$rules" | grep -q '"serviceaccounts/token"' \
-            || { echo "role does not grant serviceaccounts/token" >&2; exit 1; }
-          echo "$rules" | grep -q '"ci-sa-smoke"' \
-            || { echo "role has no resourceNames pin to the pen" >&2; exit 1; }
-          echo "$rules" | grep -q '"verbs":\["create"\]' \
-            || { echo "role grants more than create" >&2; exit 1; }
+          resource=$(kubectl -n env-ci-sa get role ci-sa-smoke \
+            -o jsonpath='{.rules[0].resources[0]}')
+          [ "$resource" = "serviceaccounts/token" ] \
+            || { echo "role resource = $resource, want serviceaccounts/token" >&2; exit 1; }
+          verbs=$(kubectl -n env-ci-sa get role ci-sa-smoke -o jsonpath='{.rules[*].verbs}')
+          [ "$verbs" = "[create]" ] \
+            || { echo "role verbs = $verbs, want [create] on a single rule" >&2; exit 1; }
+          pin=$(kubectl -n env-ci-sa get role ci-sa-smoke \
+            -o jsonpath='{.rules[0].resourceNames[0]}')
+          [ "$pin" = "ci-sa-smoke" ] \
+            || { echo "role resourceNames pin = $pin, want ci-sa-smoke" >&2; exit 1; }
           # The pod runs as the pen's SA with the projected token volume
           sa_name=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
             -o jsonpath='{.spec.serviceAccountName}')
