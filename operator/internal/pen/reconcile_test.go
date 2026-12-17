@@ -3,12 +3,14 @@ package pen
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -19,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
@@ -352,6 +355,396 @@ func TestReconcileCreatesObjects(t *testing.T) {
 	}
 	if res.RequeueAfter == 0 {
 		t.Error("expected requeue while creating")
+	}
+}
+
+func optedInNS(t *testing.T, name string) *corev1.Namespace {
+	t.Helper()
+	ns := ownedNS(t, name)
+	ns.Labels["pipen.dev/serviceaccount"] = "true"
+	return ns
+}
+
+func TestOptInCreatesPerPenServiceAccount(t *testing.T) {
+	c := newClient(t, append([]client.Object{optedInNS(t, devNS), newPen()}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	sa := &corev1.ServiceAccount{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, sa); err != nil {
+		t.Fatalf("expected ServiceAccount %s, got: %v", penName, err)
+	}
+	role := &rbacv1.Role{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, role); err != nil {
+		t.Fatalf("expected Role %s, got: %v", penName, err)
+	}
+	rb := &rbacv1.RoleBinding{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, rb); err != nil {
+		t.Fatalf("expected RoleBinding %s, got: %v", penName, err)
+	}
+
+	wantRules := []rbacv1.PolicyRule{{
+		APIGroups:     []string{""},
+		Resources:     []string{"serviceaccounts/token"},
+		Verbs:         []string{"create"},
+		ResourceNames: []string{penName},
+	}}
+	if !reflect.DeepEqual(role.Rules, wantRules) {
+		t.Errorf("role rules = %v, want %v", role.Rules, wantRules)
+	}
+	if rb.RoleRef.Kind != "Role" || rb.RoleRef.Name != penName || rb.RoleRef.APIGroup != "rbac.authorization.k8s.io" {
+		t.Errorf("roleRef = %+v, want Role/%s", rb.RoleRef, penName)
+	}
+	wantSubjects := []rbacv1.Subject{{Kind: "ServiceAccount", Name: penName, Namespace: devNS}}
+	if !reflect.DeepEqual(rb.Subjects, wantSubjects) {
+		t.Errorf("subjects = %v, want %v", rb.Subjects, wantSubjects)
+	}
+	for _, obj := range []client.Object{sa, role, rb} {
+		ref := metav1.GetControllerOf(obj)
+		if ref == nil || ref.Kind != "Pen" || ref.Name != penName {
+			t.Errorf("%s controller ref = %+v, want Pen %s", obj.GetName(), ref, penName)
+		}
+	}
+
+	sandbox := &v1beta1.Sandbox{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: podName(penName), Namespace: devNS}, sandbox); err != nil {
+		t.Fatalf("get sandbox: %v", err)
+	}
+	ps := sandbox.Spec.PodTemplate.Spec
+	if ps.ServiceAccountName != penName {
+		t.Errorf("serviceAccountName = %q, want %q", ps.ServiceAccountName, penName)
+	}
+	if ps.AutomountServiceAccountToken == nil || !*ps.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want true", ps.AutomountServiceAccountToken)
+	}
+}
+
+func TestOptInRefusesCredentialsAnnotation(t *testing.T) {
+	pen := newPen()
+	pen.Annotations = map[string]string{credentialsAnnotation: "gh-broker-" + devNS}
+	c := newClient(t, append([]client.Object{optedInNS(t, devNS), pen}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	p := getPen(t, c)
+	if p.Status.Phase != v1alpha1.PhaseFailed {
+		t.Fatalf("phase = %q, want Failed", p.Status.Phase)
+	}
+	if !strings.Contains(p.Status.Message, credentialsAnnotation) {
+		t.Errorf("message = %q, want it to name the %s annotation", p.Status.Message, credentialsAnnotation)
+	}
+	if !strings.Contains(p.Status.Message, "ServiceAccount") {
+		t.Errorf("message = %q, want it to name the opt-in", p.Status.Message)
+	}
+	// The refusal happens before any identity object is created.
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe)
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("%s: got %v, want not found", probe.GetName(), err)
+		}
+	}
+}
+
+func TestOptOutConvergesIdentityAway(t *testing.T) {
+	auto := true
+	sandbox := sandboxWithTTL("8h", nil)
+	sandbox.Spec.PodTemplate.Spec.ServiceAccountName = penName
+	sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
+	sandbox.Spec.PodTemplate.Spec.Volumes = append(sandbox.Spec.PodTemplate.Spec.Volumes, corev1.Volume{
+		Name: "persist",
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: penName + "-persist"},
+		},
+	})
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: penName + "-persist", Namespace: devNS},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+	}
+	pen := newPen()
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	for _, obj := range []client.Object{sa, role, rb} {
+		penOwned(t, pen, obj)
+	}
+	objs := append([]client.Object{ownedNS(t, devNS), pen, sandbox, pvc, sa, role, rb}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+
+	// The identity objects are deleted.
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe)
+		if !apierrors.IsNotFound(err) {
+			t.Errorf("%T: got %v, want not found", probe, err)
+		}
+	}
+	// The pod template reverts to no SA and no token.
+	got := getSandbox(t, c)
+	if got.Spec.PodTemplate.Spec.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", got.Spec.PodTemplate.Spec.ServiceAccountName)
+	}
+	if got.Spec.PodTemplate.Spec.AutomountServiceAccountToken == nil || *got.Spec.PodTemplate.Spec.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want false", got.Spec.PodTemplate.Spec.AutomountServiceAccountToken)
+	}
+	// The unpaused pen is moved to Suspended, so the sandbox controller
+	// rolls the pod off the old token.
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended", got.Spec.OperatingMode)
+	}
+}
+
+// penOwned marks obj as controlled by the pen, the way the operator
+// owner-references the objects it creates.
+func penOwned(t *testing.T, pen *v1alpha1.Pen, obj client.Object) {
+	t.Helper()
+	if err := controllerutil.SetControllerReference(pen, obj, testScheme(t)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An opted-in namespace that already holds a ServiceAccount, Role, or
+// RoleBinding named after the pen but not owned by it must fail the pen
+// and leave the object alone. Attaching the pen pod to a foreign object
+// would hand the pod an identity it was never granted.
+func TestOptInCollisionWithUnownedIdentityFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		obj  client.Object
+	}{
+		{name: "serviceaccount", obj: &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}},
+		{name: "role", obj: &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}},
+		{name: "rolebinding", obj: &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			key := types.NamespacedName{Name: penName, Namespace: devNS}
+			objs := append([]client.Object{optedInNS(t, devNS), newPen(), tc.obj}, devObjects(devNS)...)
+			c := newClient(t, objs...)
+			stored := tc.obj.DeepCopyObject().(client.Object)
+			if err := c.Get(ctx, key, stored); err != nil {
+				t.Fatalf("get %s: %v", tc.name, err)
+			}
+			reconcileOnce(t, c)
+			p := getPen(t, c)
+			if p.Status.Phase != v1alpha1.PhaseFailed {
+				t.Fatalf("phase = %q, want Failed", p.Status.Phase)
+			}
+			if !strings.Contains(p.Status.Message, "already exists and is not owned by pen") {
+				t.Errorf("message = %q, want the ownership refusal", p.Status.Message)
+			}
+			after := tc.obj.DeepCopyObject().(client.Object)
+			if err := c.Get(ctx, key, after); err != nil {
+				t.Fatalf("get %s after reconcile: %v", tc.name, err)
+			}
+			if after.GetResourceVersion() != stored.GetResourceVersion() {
+				t.Errorf("%s modified: resourceVersion %q, want %q", tc.name, after.GetResourceVersion(), stored.GetResourceVersion())
+			}
+			if metav1.GetControllerOf(after) != nil {
+				t.Errorf("%s gained an owner reference, want none", tc.name)
+			}
+		})
+	}
+}
+
+// An opt-out pass must not touch identity objects named after the pen
+// that the Pen does not own: the namespace may carry a foreign
+// ServiceAccount or RBAC the dev created, and the sandbox still
+// converges away from the SA reference.
+func TestOptOutLeavesUnownedIdentityAlone(t *testing.T) {
+	auto := true
+	sandbox := sandboxWithTTL("8h", nil)
+	sandbox.Spec.PodTemplate.Spec.ServiceAccountName = penName
+	sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	objs := append([]client.Object{ownedNS(t, devNS), newPen(), sandbox, sa, role, rb}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+	p := getPen(t, c)
+	if p.Status.Phase == v1alpha1.PhaseFailed {
+		t.Fatalf("phase = Failed: %s", p.Status.Message)
+	}
+	// The sandbox converges away from the SA even though the foreign
+	// identity objects stay.
+	got := getSandbox(t, c)
+	if got.Spec.PodTemplate.Spec.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", got.Spec.PodTemplate.Spec.ServiceAccountName)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended", got.Spec.OperatingMode)
+	}
+	// The unowned objects survive the opt-out pass.
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe)
+		if apierrors.IsNotFound(err) {
+			t.Errorf("%T deleted, want left alone", probe)
+		}
+	}
+}
+
+// A namespace that never opted in and holds no sandbox with an SA
+// reference must see no identity request at all: its operator Role may
+// grant no read or delete (dev-namespace 0.8.2 and older), and a delete
+// attempt would 403 and fail every Ready pen on the operator upgrade.
+func TestUnoptedInNamespaceWithoutSAAppearsNoIdentityRequests(t *testing.T) {
+	identityDeletes := 0
+	builder := fake.NewClientBuilder().
+		WithScheme(testScheme(t)).
+		WithObjects(append([]client.Object{ownedNS(t, devNS), newPen()}, devObjects(devNS)...)...).
+		WithStatusSubresource(&v1alpha1.Pen{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				switch obj.(type) {
+				case *corev1.ServiceAccount, *rbacv1.Role, *rbacv1.RoleBinding:
+					identityDeletes++
+					return fmt.Errorf("identity delete attempted: %T", obj)
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		})
+	c := builder.Build()
+	reconcileOnce(t, c)
+	if identityDeletes != 0 {
+		t.Errorf("identity delete attempts = %d, want 0", identityDeletes)
+	}
+	p := getPen(t, c)
+	if p.Status.Phase == v1alpha1.PhaseFailed {
+		t.Errorf("phase = Failed: %s, want no failure on a never-opted-in namespace", p.Status.Message)
+	}
+	// The pen still converges: the sandbox is created without an SA.
+	got := getSandbox(t, c)
+	if got.Spec.PodTemplate.Spec.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", got.Spec.PodTemplate.Spec.ServiceAccountName)
+	}
+}
+
+// A namespace that opts in while a pen is running converges the stored
+// pod template onto the per-pen SA and moves the unpaused pen to
+// Suspended, so the sandbox controller rolls the pod onto the token.
+func TestOptInConvergesRunningSandbox(t *testing.T) {
+	// The stored template predates the opt-in: no SA, no token.
+	sandbox := sandboxWithTTL("8h", nil)
+	objs := append([]client.Object{optedInNS(t, devNS), newPen(), sandbox}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+	p := getPen(t, c)
+	if p.Status.Phase == v1alpha1.PhaseFailed {
+		t.Fatalf("phase = Failed: %s", p.Status.Message)
+	}
+	got := getSandbox(t, c)
+	ps := got.Spec.PodTemplate.Spec
+	if ps.ServiceAccountName != penName {
+		t.Errorf("serviceAccountName = %q, want %q", ps.ServiceAccountName, penName)
+	}
+	if ps.AutomountServiceAccountToken == nil || !*ps.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want true", ps.AutomountServiceAccountToken)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended (the pod rolls onto the token)", got.Spec.OperatingMode)
+	}
+	sa := &corev1.ServiceAccount{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, sa); err != nil {
+		t.Fatalf("get serviceaccount: %v", err)
+	}
+	if ref := metav1.GetControllerOf(sa); ref == nil || ref.Kind != "Pen" {
+		t.Errorf("serviceaccount controller ref = %+v, want Pen", ref)
+	}
+}
+
+// A paused pen that already converged onto the per-pen SA reconciles as
+// a no-op: the sandbox stays Suspended and no spec is written, and the
+// identity objects are left alone.
+func TestOptInPausedPenConvergesWithoutChurn(t *testing.T) {
+	auto := true
+	pen := newPen()
+	pen.Spec.Paused = true
+	sandbox := sandboxWithTTL("", nil)
+	sandbox.Spec.OperatingMode = v1beta1.SandboxOperatingModeSuspended
+	sandbox.Spec.PodTemplate.Spec.ServiceAccountName = penName
+	sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
+	sandbox.Status.Conditions = []metav1.Condition{{
+		Type:   string(v1beta1.SandboxConditionSuspended),
+		Status: metav1.ConditionTrue,
+		Reason: v1beta1.SandboxReasonSuspendedPodTerminated,
+	}}
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	for _, obj := range []client.Object{sa, role, rb} {
+		penOwned(t, pen, obj)
+	}
+	objs := append([]client.Object{optedInNS(t, devNS), pen, sandbox, sa, role, rb}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	reconcileOnce(t, c)
+	got := getSandbox(t, c)
+	if got.ResourceVersion != sandbox.ResourceVersion {
+		t.Errorf("sandbox updated: resourceVersion %q, want %q (a paused pen gets no churn)", got.ResourceVersion, sandbox.ResourceVersion)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeSuspended {
+		t.Errorf("operatingMode = %q, want Suspended", got.Spec.OperatingMode)
+	}
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe); err != nil {
+			t.Errorf("get %T: %v, want the identity object still present", probe, err)
+		}
+	}
+}
+
+// A second reconcile of a converged opted-in sandbox is a no-op: the
+// sandbox spec is untouched (no repeated suspend, no resourceVersion
+// bump) and the identity objects are left alone.
+func TestOptInSecondReconcileIsNoOp(t *testing.T) {
+	auto := true
+	sandbox := sandboxWithTTL("", nil)
+	sandbox.Spec.PodTemplate.Spec.ServiceAccountName = penName
+	sandbox.Spec.PodTemplate.Spec.AutomountServiceAccountToken = &auto
+	pen := newPen()
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: penName, Namespace: devNS}}
+	for _, obj := range []client.Object{sa, role, rb} {
+		penOwned(t, pen, obj)
+	}
+	objs := append([]client.Object{optedInNS(t, devNS), pen, sandbox, sa, role, rb}, devObjects(devNS)...)
+	c := newClient(t, objs...)
+	before := getSandbox(t, c)
+	reconcileOnce(t, c)
+	got := getSandbox(t, c)
+	if got.ResourceVersion != before.ResourceVersion {
+		t.Errorf("first reconcile updated the converged sandbox: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeRunning {
+		t.Errorf("operatingMode = %q, want Running (no repeated suspend)", got.Spec.OperatingMode)
+	}
+	reconcileOnce(t, c)
+	got = getSandbox(t, c)
+	if got.ResourceVersion != before.ResourceVersion {
+		t.Errorf("second reconcile updated the sandbox: resourceVersion %q, want %q", got.ResourceVersion, before.ResourceVersion)
+	}
+	if got.Spec.OperatingMode != v1beta1.SandboxOperatingModeRunning {
+		t.Errorf("operatingMode = %q, want Running", got.Spec.OperatingMode)
+	}
+	for _, probe := range []client.Object{&corev1.ServiceAccount{}, &rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, probe); err != nil {
+			t.Errorf("get %T: %v, want the identity object still present", probe, err)
+		}
+	}
+}
+
+func TestServiceAccountLabelFalseIsOff(t *testing.T) {
+	ns := ownedNS(t, devNS)
+	ns.Labels["pipen.dev/serviceaccount"] = "false"
+	c := newClient(t, append([]client.Object{ns, newPen()}, devObjects(devNS)...)...)
+	reconcileOnce(t, c)
+
+	if err := c.Get(context.Background(), types.NamespacedName{Name: penName, Namespace: devNS}, &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
+		t.Errorf("serviceaccount: got %v, want not found", err)
+	}
+	ps := getSandbox(t, c).Spec.PodTemplate.Spec
+	if ps.ServiceAccountName != "" {
+		t.Errorf("serviceAccountName = %q, want empty", ps.ServiceAccountName)
+	}
+	if ps.AutomountServiceAccountToken == nil || *ps.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want false", ps.AutomountServiceAccountToken)
 	}
 }
 

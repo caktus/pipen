@@ -4,4 +4,7 @@ metadata:
   name: {{ include "dev-namespace.name" . | quote }}
   labels:
     pipen.dev/owner: {{ .Values.dev | quote }}
+    {{- if .Values.perPenServiceAccount }}
+    pipen.dev/serviceaccount: "true"
+    {{- end }}
     {{- include "dev-namespace.labels" . | nindent 4 }}

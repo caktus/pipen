@@ -84,6 +84,35 @@ jobs:
           assert len(docs) == 10, f"expected 10 manifests, got {len(docs)}"
           print(f"{len(docs)} manifests OK: " + ", ".join(d["kind"] for d in docs))
           '
+      - name: The perPenServiceAccount flag gates the label and the mint rule
+        run: |
+          # the namespace label and the serviceaccounts/token rule must
+          # appear if and only if perPenServiceAccount is true (default
+          # off). The label is matched on its exact rendered line, so the
+          # comment in the operator Role cannot count
+          render() {
+            helm template ci-checker charts/dev-namespace \
+              --set dev=ci-checker \
+              --set 'authorizedKeys[0]=ssh-ed25519 AAAACIKEY ci-checker' "$@"
+          }
+          off=$(render)
+          on=$(render --set perPenServiceAccount=true)
+          if grep -q 'pipen.dev/serviceaccount: "true"' <<<"$off"; then
+            echo "label rendered with the flag off" >&2
+            exit 1
+          fi
+          if grep -q 'serviceaccounts/token' <<<"$off"; then
+            echo "mint rule rendered with the flag off" >&2
+            exit 1
+          fi
+          if ! grep -q 'pipen.dev/serviceaccount: "true"' <<<"$on"; then
+            echo "label missing with the flag on" >&2
+            exit 1
+          fi
+          if ! grep -q 'serviceaccounts/token' <<<"$on"; then
+            echo "mint rule missing with the flag on" >&2
+            exit 1
+          fi
       - name: Missing dev must fail the render
         run: |
           # capture first: the step shell runs with pipefail, so a failing
@@ -1241,6 +1270,123 @@ jobs:
           kubectl -n env-ci get service ci-smoke 2>/dev/null \
             && { echo "service ci-smoke still present" >&2; exit 1; }
           kubectl -n env-ci get pvc ci-smoke-persist
+      - name: The opted-in namespace gives the pen its own ServiceAccount
+        run: |
+          # The second dev namespace opts in for per-pen ServiceAccounts.
+          # The pen is created with the admin kubeconfig: this scenario
+          # proves the operator's behavior, not the dev grants. The RBAC
+          # proof is a live TokenRequest (the pen's SA mints its own
+          # token and nothing else) plus negative can-i checks. The pen
+          # runs the pause image, so the token volume is asserted from
+          # the pod spec, not from inside the pod
+          helm install ci-sa charts/dev-namespace \
+            --set dev=ci-sa \
+            --set perPenServiceAccount=true \
+            --set 'authorizedKeys[0]=ssh-ed25519 AAAACIKEY e2e'
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pipen-dev-env-ci-sa
+            namespace: env-ci-sa
+          data:
+            models.json: "[]"
+          EOF
+          label=$(kubectl get namespace env-ci-sa \
+            -o jsonpath='{.metadata.labels.pipen\.dev/serviceaccount}')
+          [ "$label" = "true" ] \
+            || { echo "namespace label = $label, want true" >&2; exit 1; }
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: pens.pipen.dev/v1alpha1
+          kind: Pen
+          metadata:
+            name: ci-sa-smoke
+            namespace: env-ci-sa
+          spec:
+            ttl: 1h
+          EOF
+          for i in $(seq 1 60); do
+            kubectl -n env-ci-sa get pod env-ci-sa-smoke >/dev/null 2>&1 \
+              && kubectl -n env-ci-sa get serviceaccount ci-sa-smoke >/dev/null 2>&1 \
+              && break
+            sleep 2
+          done
+          kubectl -n env-ci-sa get serviceaccount ci-sa-smoke
+          kubectl -n env-ci-sa get role ci-sa-smoke
+          kubectl -n env-ci-sa get rolebinding ci-sa-smoke
+          # The Role grants only the mint, pinned to the pen's own SA
+          resource=$(kubectl -n env-ci-sa get role ci-sa-smoke \
+            -o jsonpath='{.rules[0].resources[0]}')
+          [ "$resource" = "serviceaccounts/token" ] \
+            || { echo "role resource = $resource, want serviceaccounts/token" >&2; exit 1; }
+          verbs=$(kubectl -n env-ci-sa get role ci-sa-smoke -o jsonpath='{.rules[*].verbs}')
+          [ "$verbs" = '["create"]' ] \
+            || { echo "role verbs = $verbs, want a single rule with the single verb create" >&2; exit 1; }
+          pin=$(kubectl -n env-ci-sa get role ci-sa-smoke \
+            -o jsonpath='{.rules[0].resourceNames[0]}')
+          [ "$pin" = "ci-sa-smoke" ] \
+            || { echo "role resourceNames pin = $pin, want ci-sa-smoke" >&2; exit 1; }
+          # The pod runs as the pen's SA with the projected token volume
+          sa_name=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
+            -o jsonpath='{.spec.serviceAccountName}')
+          [ "$sa_name" = "ci-sa-smoke" ] \
+            || { echo "pod serviceAccountName = $sa_name, want ci-sa-smoke" >&2; exit 1; }
+          auto=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke \
+            -o jsonpath='{.spec.automountServiceAccountToken}')
+          [ "$auto" = "true" ] \
+            || { echo "automountServiceAccountToken = $auto, want true" >&2; exit 1; }
+          # The SA admission controller injects the projected token
+          # volume at pod create time. The token sits inside the
+          # projected sources, so the check reads the pod JSON with jq
+          tok_vol=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke -o json \
+            | jq -r '[.spec.volumes[] | select(.projected.sources[]?.serviceAccountToken != null) | .name] | first // empty')
+          [ -n "$tok_vol" ] \
+            || { echo "pod has no projected serviceaccounttoken volume" >&2; exit 1; }
+          tok_exp=$(kubectl -n env-ci-sa get pod env-ci-sa-smoke -o json \
+            | jq -r '[.spec.volumes[].projected.sources[]?.serviceAccountToken.expirationSeconds] | first // empty')
+          [ -n "$tok_exp" ] && [ "$tok_exp" -le 43200 ] \
+            || { echo "token expirationSeconds = ${tok_exp:-absent}, want a short-lived (<= 12h) bound token" >&2; exit 1; }
+          # Live RBAC. can-i cannot address a resource name, and the mint
+          # grant is pinned to the pen's SA name, so can-i says no even
+          # for the right grant. The positive case is a real TokenRequest:
+          # impersonating the pen SA, it mints for itself and for
+          # nothing else
+          as="system:serviceaccount:env-ci-sa:ci-sa-smoke"
+          minted=$(kubectl --as=$as -n env-ci-sa create token ci-sa-smoke \
+            --duration=600s 2>&1) \
+            || { echo "the pen SA cannot mint its own token: $minted" >&2; exit 1; }
+          [ -n "$minted" ] \
+            || { echo "the pen SA minted an empty token" >&2; exit 1; }
+          if kubectl --as=$as -n env-ci-sa create token default \
+            --duration=600s >/dev/null 2>&1; then
+            echo "the pen SA can mint a token for another SA" >&2
+            exit 1
+          fi
+          [ "$(kubectl auth can-i create pods -n env-ci-sa --as=$as)" = "no" ] \
+            || { echo "the pen SA can create pods" >&2; exit 1; }
+          [ "$(kubectl auth can-i list secrets -n env-ci-sa --as=$as)" = "no" ] \
+            || { echo "the pen SA can list secrets" >&2; exit 1; }
+          # Deleting the pen must remove the identity objects too: they
+          # are owner-referenced to the Pen, so Kubernetes GCs them with
+          # it (AC 2)
+          kubectl -n env-ci-sa delete pen ci-sa-smoke --wait=false
+          for i in $(seq 1 60); do
+            if ! kubectl -n env-ci-sa get pen ci-sa-smoke >/dev/null 2>&1 \
+              && ! kubectl -n env-ci-sa get serviceaccount ci-sa-smoke >/dev/null 2>&1 \
+              && ! kubectl -n env-ci-sa get role ci-sa-smoke >/dev/null 2>&1 \
+              && ! kubectl -n env-ci-sa get rolebinding ci-sa-smoke >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          kubectl -n env-ci-sa get pen ci-sa-smoke 2>/dev/null \
+            && { echo "pen ci-sa-smoke still present" >&2; exit 1; }
+          kubectl -n env-ci-sa get serviceaccount ci-sa-smoke 2>/dev/null \
+            && { echo "serviceaccount ci-sa-smoke still present" >&2; exit 1; }
+          kubectl -n env-ci-sa get role ci-sa-smoke 2>/dev/null \
+            && { echo "role ci-sa-smoke still present" >&2; exit 1; }
+          kubectl -n env-ci-sa get rolebinding ci-sa-smoke 2>/dev/null \
+            && { echo "rolebinding ci-sa-smoke still present" >&2; exit 1; }
       - name: Dump the cluster state on failure
         if: failure()
         run: |
@@ -1259,6 +1405,14 @@ jobs:
           kubectl -n env-ci get pod env-ci-smoke -o wide 2>&1
           echo "=== pvc ==="
           kubectl -n env-ci get pvc ci-smoke-persist 2>&1
+          echo "=== env-ci-sa pen status ==="
+          kubectl -n env-ci-sa get pen ci-sa-smoke -o jsonpath='{.status}' 2>&1; echo
+          echo "=== env-ci-sa sandbox spec and conditions ==="
+          kubectl -n env-ci-sa get sandbox env-ci-sa-smoke -o yaml 2>&1
+          echo "=== env-ci-sa pod ==="
+          kubectl -n env-ci-sa get pod env-ci-sa-smoke -o wide 2>&1
+          echo "=== env-ci-sa identity objects ==="
+          kubectl -n env-ci-sa get serviceaccount,role,rolebinding 2>&1
           echo "=== operator logs (tail 60) ==="
           kubectl -n pipen logs deploy/pipen-operator --tail=60 2>&1
           echo "=== agent-sandbox controller logs (tail 60) ==="

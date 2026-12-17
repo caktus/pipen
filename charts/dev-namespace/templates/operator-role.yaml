@@ -31,6 +31,26 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: [networkpolicies]
     verbs: [get, list, watch, create, update, delete]
+  # Per-pen identity: the operator reads, creates, and deletes the
+  # ServiceAccount, Role, and RoleBinding for pens in this namespace.
+  # The rules ship always so an opt-out can clean up the objects an
+  # earlier opt-in created. The objects are only created when the
+  # namespace carries the pipen.dev/serviceaccount label.
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get, create, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [roles, rolebindings]
+    verbs: [get, create, delete]
+  {{- if .Values.perPenServiceAccount }}
+  # The mint right ships only with the opt-in: the operator can grant it
+  # to a pen's SA only if it holds it itself (Kubernetes blocks granting a
+  # right a subject lacks), and an unopted-in namespace grants no
+  # identity at all.
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+  {{- end }}
   # the get rules are scoped to the pipen-dev-<namespace> objects by
   # resourceNames: the operator's existence probe (a direct APIReader) reads
   # exactly those two objects and nothing else
